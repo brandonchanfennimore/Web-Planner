@@ -1,0 +1,13 @@
+# secrets
+.env
+
+# dependencies
+node_modules/
+
+# local database (holds private messages)
+data.db*
+
+# WhatsApp login session: anyone with this folder is logged in as you
+.wwebjs_auth/
+.wwebjs_cache/
+qr.png

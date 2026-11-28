@@ -1,0 +1,345 @@
+// WhatsApp: READ-ONLY. This file never calls anything that sends a WhatsApp message.
+// - Saves every message from the watched groups to the database.
+// - Instant Discord alert when you're @mentioned, replied to, or a keyword appears.
+// - runDigest(): sends unsummarized messages to Claude Haiku and posts the summary.
+import wwebjs from 'whatsapp-web.js';
+import QRCode from 'qrcode';
+import Anthropic from '@anthropic-ai/sdk';
+import { readFileSync, rmSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import { db } from './db.js';
+import { alert, notify } from './notify.js';
+import { fmt } from './brightspace.js';
+
+const { Client, LocalAuth } = wwebjs;
+
+// Fix for wwebjs issue #201946 (same idea as their PR #201958, not yet released):
+// a short-lived iframe can close mid-setup, making page.exposeFunction fail with "Target closed",
+// and then 'ready' never fires. Retry that call up to 5x, 250ms apart.
+// ponytail: wraps a library internal; delete this class once a wwebjs release includes the fix.
+class PatchedLocalAuth extends LocalAuth {
+  async afterBrowserInitialized() {
+    await super.afterBrowserInitialized();
+    const page = this.client.pupPage;
+    const original = page.exposeFunction.bind(page);
+    page.exposeFunction = async (name, fn) => {
+      for (let i = 1; ; i++) {
+        try {
+          return await original(name, fn);
+        } catch (err) {
+          if (/already exists/i.test(err.message)) return; // an earlier try got through
+          if (i >= 5 || !/Target closed/i.test(err.message)) throw err;
+          console.error(`WhatsApp: exposeFunction(${name}) hit "Target closed", retry ${i}`);
+          await new Promise((r) => setTimeout(r, 250));
+          if (await page.evaluate((n) => !!window[n], name).catch(() => false)) return;
+        }
+      }
+    };
+  }
+}
+const GROUPS = (process.env.WA_GROUPS || '').split('|').map((s) => s.trim()).filter(Boolean);
+const AUTH_DIR = new URL('./.wwebjs_auth', import.meta.url).pathname;
+const LABEL = { mention: 'You were mentioned', reply: 'Someone replied to you', keyword: 'Keyword match' };
+
+// Keywords from .env plus any added to the database (e.g. by the spreadsheet bot)
+export function keywords() {
+  const fromEnv = (process.env.KEYWORDS || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const fromDb = db.prepare('SELECT word FROM keywords').all().map((r) => r.word);
+  return [...new Set([...fromEnv, ...fromDb])];
+}
+
+// Whole-word, case-insensitive: "brandon" matches "@Brandon!" but not "brandons"
+export function matchKeyword(text, words) {
+  return words.find((w) => {
+    const esc = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, 'iu').test(text);
+  });
+}
+
+async function whyAlert(msg) {
+  try {
+    if (msg.mentionedIds.length && (await msg.getMentions()).some((c) => c.isMe)) return 'mention';
+    if (msg.hasQuotedMsg && (await msg.getQuotedMessage())?.fromMe) return 'reply';
+  } catch (err) {
+    console.error('mention/reply check failed, falling back to keywords:', err.message);
+  }
+  return matchKeyword(msg.body, keywords()) ? 'keyword' : null;
+}
+
+async function authorName(msg) {
+  try {
+    const c = await msg.getContact();
+    return c.pushname || c.name || c.number || msg.author;
+  } catch {
+    return msg.author || 'Unknown';
+  }
+}
+
+const insertMsg = db.prepare(`
+  INSERT OR IGNORE INTO wa_messages (id, chat, author, body, from_me, ts, alert_reason)
+  VALUES (?, ?, ?, ?, ?, ?, ?)`);
+
+async function onMessage(msg) {
+  const chat = await msg.getChat();
+  if (!chat.isGroup || !GROUPS.includes(chat.name)) return;
+  await saveMessage(msg, chat.name);
+}
+
+// backfill = loading history at startup: save it, but don't fire instant alerts
+async function saveMessage(msg, chatName, { backfill = false } = {}) {
+  const author = msg.fromMe ? 'Me' : await authorName(msg);
+  const body = msg.body || `[${msg.type}]`; // e.g. [image] with no caption
+  const reason = !backfill && !msg.fromMe ? await whyAlert(msg) : null;
+  const ts = new Date(msg.timestamp * 1000).toISOString();
+
+  const { changes } = insertMsg.run(msg.id._serialized, chatName, author, body, msg.fromMe ? 1 : 0, ts, reason);
+  if (reason && changes) {
+    await alert('whatsapp', reason, `🔔 **${LABEL[reason]}** in *${chatName}*\n**${author}:** ${body}`);
+  }
+  return changes;
+}
+
+// On startup, load recent history so /summary covers time before the bot started
+// and messages sent while it was down. Older than one digest window = mark as already digested.
+async function backfill(chats) {
+  // Messages after the last digest still need summarizing; anything older counts as done.
+  const last = db.prepare('SELECT MAX(created_at) AS t FROM wa_digests').get().t;
+  const digestCutoff = last ? Date.parse(last) : Date.now() - 4 * 60 * 60 * 1000;
+  for (const chat of chats) {
+    try {
+      const msgs = await chat.fetchMessages({ limit: 200 });
+      let added = 0;
+      for (const m of msgs) added += await saveMessage(m, chat.name, { backfill: true });
+      db.prepare('UPDATE wa_messages SET digested = 1 WHERE chat = ? AND digested = 0 AND ts < ?')
+        .run(chat.name, new Date(digestCutoff).toISOString());
+      console.log(`backfill ${chat.name}: fetched ${msgs.length}, new ${added}`);
+    } catch (err) {
+      console.error(`backfill ${chat.name} failed:`, err.message);
+    }
+  }
+}
+
+// ---------- Connection ----------
+// The bot process never exits because of WhatsApp. Instead `wa.status` tracks the link,
+// and /connect in Discord relinks it (shows the QR in chat). Events: 'qr', 'ready'.
+//   starting      -> restoring saved login
+//   qr            -> waiting for you to scan
+//   ready         -> connected
+//   stuck         -> loading hung for 5 min (saved login usually damaged)
+//   disconnected  -> logged out / connection lost
+export const wa = Object.assign(new EventEmitter(), { status: 'off', qr: null, client: null, since: Date.now() });
+
+function setStatus(status) {
+  wa.status = status;
+  wa.since = Date.now();
+  console.log('WhatsApp status:', status);
+  wa.emit('status', status);
+}
+
+export async function stopWhatsApp() {
+  const old = wa.client;
+  wa.client = null; // events from the old client are ignored from now on
+  if (old) await old.destroy().catch((err) => console.error('WhatsApp close failed:', err.message));
+}
+
+// fresh: delete the saved login first (forces a new QR). quiet: don't post "needs linking"
+// to Discord (used when /connect started this and is already showing the QR).
+// attempt: start-up retries (page loaded too slowly)
+export async function connectWhatsApp({ fresh = false, quiet = false, attempt = 1 } = {}) {
+  await stopWhatsApp();
+  if (fresh) rmSync(AUTH_DIR, { recursive: true, force: true });
+  setStatus('starting');
+
+  const client = new Client({
+    authStrategy: new PatchedLocalAuth(), // session saved in .wwebjs_auth/
+    // Default is 30s. Restoring a saved login loads all of WhatsApp Web's local data first,
+    // which can take longer; at 30s the library silently gives up and hangs ("auth timeout").
+    authTimeoutMs: 3 * 60 * 1000,
+    // Puppeteer would otherwise force-kill Chrome on stop, corrupting the saved session.
+    // stopWhatsApp() closes it properly instead.
+    puppeteer: { handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false },
+  });
+  wa.client = client;
+  const current = () => wa.client === client;
+
+  // Watchdog: WhatsApp Web sometimes hangs while loading. Flag it instead of sitting silent.
+  let watchdog;
+  const armWatchdog = () => {
+    clearTimeout(watchdog);
+    watchdog = setTimeout(() => {
+      if (!current() || wa.status === 'ready') return;
+      setStatus('stuck');
+      notify('⚠️ WhatsApp got stuck loading (saved login is probably damaged). Run `/connect` to relink.').catch(console.error);
+    }, 5 * 60 * 1000);
+  };
+  armWatchdog();
+
+  client.on('qr', async (qr) => {
+    if (!current()) return;
+    clearTimeout(watchdog); // waiting for you to scan isn't a hang
+    wa.qr = qr;
+    if (wa.status !== 'qr') {
+      setStatus('qr');
+      if (!quiet) notify('⚠️ WhatsApp needs linking. Run `/connect` in Discord to get the QR code.').catch(console.error);
+    }
+    wa.emit('qr', qr);
+    console.log(await QRCode.toString(qr, { type: 'terminal', small: true })); // fallback if Discord is down
+  });
+
+  client.on('authenticated', () => {
+    if (!current()) return;
+    console.log('WhatsApp: logged in, loading chats...');
+    armWatchdog(); // loading after a scan can hang too
+  });
+  client.on('loading_screen', (pct, m) => current() && console.log(`WhatsApp: loading ${pct}% ${m}`));
+
+  client.on('ready', async () => {
+    if (!current() || wa.status === 'ready') return; // WhatsApp sometimes fires 'ready' twice
+    clearTimeout(watchdog);
+    wa.qr = null;
+    setStatus('ready');
+    wa.emit('ready');
+    const groups = (await client.getChats()).filter((c) => c.isGroup);
+    const names = groups.map((c) => c.name);
+    backfill(groups.filter((c) => GROUPS.includes(c.name)));
+    console.log('All your groups:\n  ' + names.join('\n  '));
+    const missing = GROUPS.filter((g) => !names.includes(g));
+    // "Connected" is shown by the status channel name; only speak up if a chat is missing
+    if (missing.length) {
+      await notify(`⚠️ WhatsApp chats not found (check exact names in WA_GROUPS): ${missing.join(', ')}`).catch(console.error);
+    }
+  });
+
+  client.on('message_create', (msg) => current() && onMessage(msg).catch((err) => console.error('WhatsApp message error:', err)));
+
+  const lost = (why) => {
+    if (!current()) return;
+    clearTimeout(watchdog);
+    setStatus('disconnected');
+    console.error('WhatsApp', why);
+    notify(`⚠️ WhatsApp ${why}. Run \`/connect\` to relink.`).catch(console.error);
+  };
+  client.on('auth_failure', (m) => lost(`login failed (${m})`));
+  client.on('disconnected', (reason) => lost(`disconnected (${reason})`));
+
+  // WhatsApp Web sometimes loads too slowly ("Waiting failed: 30000ms exceeded"). Retry a few times.
+  client.initialize().catch((err) => {
+    if (!current()) return;
+    if (attempt < 3) {
+      console.error(`WhatsApp start attempt ${attempt} failed (${err.message}); retrying in 10s`);
+      setTimeout(() => current() && connectWhatsApp({ quiet, attempt: attempt + 1 }), 10_000);
+    } else {
+      lost(`failed to start after ${attempt} tries (${err.message})`);
+    }
+  });
+}
+
+// ---------- AI digest ----------
+
+// One bullet point, tagged with its chat so the code can group them
+const POINT = {
+  type: 'object',
+  properties: { chat: { type: 'string', description: 'Exact chat name' }, text: { type: 'string' } },
+  required: ['chat', 'text'],
+  additionalProperties: false,
+};
+
+// Nested list grouped by chat:
+// - **Chat A**
+//   - point
+export const tree = (points, none) =>
+  [...Map.groupBy(points, (p) => p.chat)]
+    .map(([chat, ps]) => `- **${chat}**\n` + ps.map((p) => `  - ${p.text}`).join('\n'))
+    .join('\n') || none;
+
+const DIGEST_SCHEMA = {
+  type: 'object',
+  properties: {
+    for_you: {
+      type: 'array',
+      items: POINT,
+      description: 'Each thing I need to know or act on, one short sentence each. Empty if nothing.',
+    },
+    summary: {
+      type: 'array',
+      items: POINT,
+      description: 'Everything else, one short point per topic. Empty if nothing.',
+    },
+  },
+  required: ['for_you', 'summary'],
+  additionalProperties: false,
+};
+
+// Ask Claude what in these messages concerns me. Returns { for_you: string[], summary: string }.
+async function summarize(rows, heading) {
+  let transcript = '';
+  let lastChat = null;
+  for (const r of [...rows].sort((a, b) => a.chat.localeCompare(b.chat) || a.ts.localeCompare(b.ts))) {
+    if (r.chat !== lastChat) transcript += `\n## ${r.chat}\n`;
+    lastChat = r.chat;
+    transcript += `[${fmt(r.ts)}] ${r.from_me ? 'Me' : r.author}: ${r.body}\n`;
+  }
+
+  const system =
+    readFileSync(new URL('./about-me.md', import.meta.url), 'utf8') +
+    `\n\nMy keywords / events I'm assigned to: ${keywords().join(', ')}` +
+    `\n\nYou read my WhatsApp group chats and tell me what concerns me. Messages from "Me" are mine.` +
+    ` Be brief. Never invent details that aren't in the messages.`;
+
+  const client = new Anthropic(); // reads ANTHROPIC_API_KEY from .env
+  const res = await client.messages.create({
+    model: 'claude-haiku-5-5',
+    max_tokens: 4000,
+    system,
+    messages: [{ role: 'user', content: `${heading}:\n${transcript}` }],
+    output_config: { format: { type: 'json_schema', schema: DIGEST_SCHEMA } },
+  });
+  if (res.stop_reason !== 'end_turn') throw new Error(`Claude stopped early: ${res.stop_reason}`);
+  const { for_you, summary } = JSON.parse(res.content.find((b) => b.type === 'text').text);
+  return { for_you, summary: tree(summary, 'Nothing else.') };
+}
+
+const forYouText = (points) => tree(points, '✅ Nothing for you.');
+
+// Scheduled digest: only messages not yet summarized, then marks them done.
+export async function runDigest() {
+  const rows = db.prepare('SELECT rowid, * FROM wa_messages WHERE digested = 0 ORDER BY ts').all();
+  if (!rows.length) return 0; // nothing new: skip the API call
+
+  const { for_you, summary } = await summarize(rows, 'Messages since the last summary');
+  db.prepare('INSERT INTO wa_digests (message_count, for_you, summary) VALUES (?, ?, ?)')
+    .run(rows.length, JSON.stringify(for_you), summary);
+  // Mark done only after success, so a failed run retries the same messages next time
+  db.prepare('UPDATE wa_messages SET digested = 1 WHERE digested = 0 AND rowid <= ?').run(Math.max(...rows.map((r) => r.rowid)));
+
+  await alert('whatsapp', 'digest',
+    `💬 **WhatsApp digest** (${rows.length} messages since ${fmt(rows[0].ts)})\n\n**For you**\n${forYouText(for_you)}\n\n**Everything else**\n${summary}`);
+  return rows.length;
+}
+
+// On-demand recap of the last N hours (npm run summary). Doesn't affect the scheduled digest.
+export async function summarizeSince(hours = 24) {
+  const since = new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
+  const rows = db.prepare('SELECT * FROM wa_messages WHERE ts >= ? ORDER BY ts').all(since);
+
+  let text = `📋 **USG recap, last ${hours}h**`;
+  if (rows.length) {
+    const { for_you, summary } = await summarize(rows, `Messages from the past ${hours} hours`);
+    text += ` (${rows.length} messages)\n\n**For you**\n${forYouText(for_you)}\n\n**Everything else**\n${summary}`;
+  } else {
+    text += '\nNo messages in the watched chats.';
+  }
+
+  // Saved for the dashboard; the caller decides where to show it (webhook or /summary reply)
+  db.prepare('INSERT INTO alerts (source, kind, text) VALUES (?, ?, ?)').run('summary', 'on-demand', text);
+  return text;
+}
+
+// Test: npm run wa:digest  (summarizes whatever is waiting in the database right now)
+if (import.meta.main) {
+  const assert = (await import('node:assert')).strict;
+  assert.equal(matchKeyword('hey @Brandon!', ['brandon']), 'brandon');
+  assert.equal(matchKeyword('brandons cat', ['brandon']), undefined);
+  assert.equal(matchKeyword('Who is on Spring Gala (setup)?', ['spring gala (setup)']), 'spring gala (setup)');
+  console.log('messages summarized:', await runDigest());
+}

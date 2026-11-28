@@ -1,0 +1,57 @@
+// Sends text to your Discord channel as the bot (DISCORD_BOT_TOKEN + DISCORD_CHANNEL_ID in .env).
+// Every alert and digest goes through notify(), so swapping or adding
+// another output later (ntfy, SMS) only touches this file.
+// Uses Discord's REST API (no live connection), so short scripts like `npm run summary` exit normally.
+import { REST, Routes } from 'discord.js';
+
+const LIMIT = 2000; // Discord's max characters per message
+let rest;
+
+// Split long text into <=2000-char pieces, preferring to break at newlines.
+export function chunk(text, limit = LIMIT) {
+  const parts = [];
+  let rest = text;
+  while (rest.length > limit) {
+    let cut = rest.lastIndexOf('\n', limit);
+    if (cut <= 0) cut = limit; // no newline nearby: hard cut
+    parts.push(rest.slice(0, cut));
+    rest = rest.slice(cut).replace(/^\n/, '');
+  }
+  if (rest) parts.push(rest);
+  return parts;
+}
+
+// source picks the channel: whatsapp / brightspace get their own if set, everything else the main one.
+export async function notify(text, source) {
+  const env = process.env;
+  const token = env.DISCORD_BOT_TOKEN;
+  const channel = { whatsapp: env.DISCORD_CHANNEL_WHATSAPP, brightspace: env.DISCORD_CHANNEL_SCHOOL }[source] || env.DISCORD_CHANNEL_ID;
+  if (!token || !channel) throw new Error('DISCORD_BOT_TOKEN or DISCORD_CHANNEL_ID missing from .env');
+  rest ??= new REST().setToken(token); // handles Discord's rate limits (429) automatically
+
+  for (const content of chunk(text)) {
+    await rest.post(Routes.channelMessages(channel), {
+      // allowed_mentions: stops pasted WhatsApp text like "@everyone" from pinging the server
+      body: { content, allowed_mentions: { parse: [] } },
+    });
+  }
+}
+
+// Save to the database first (so nothing is lost if Discord is down), then post.
+export async function alert(source, kind, text) {
+  const { db } = await import('./db.js');
+  db.prepare('INSERT INTO alerts (source, kind, text) VALUES (?, ?, ?)').run(source, kind, text);
+  await notify(text, source);
+}
+
+// Test: npm run test:discord
+if (import.meta.main) {
+  const assert = (await import('node:assert')).strict;
+  assert.deepEqual(chunk('short'), ['short']);
+  const long = ('x'.repeat(1500) + '\n').repeat(3);
+  assert.ok(chunk(long).every((p) => p.length <= LIMIT));
+  assert.equal(chunk('y'.repeat(4500)).join(''), 'y'.repeat(4500));
+
+  await notify(`✅ Test from your notifier bot — ${new Date().toLocaleString()}`);
+  console.log('Sent. Check Discord.');
+}
