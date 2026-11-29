@@ -1,11 +1,13 @@
 // Discord bot for slash commands. (Alerts still go through the webhook in notify.js.)
 // /summary [hours]  -> AI recap of the USG WhatsApp chats
 // /connect [fresh]  -> relink WhatsApp: shows the QR code right in the chat
+// /ask <question>   -> answers from WhatsApp (#usg), Brightspace (#coursework), or both elsewhere
 // Only the app owner (you) may use them.
 import { AttachmentBuilder, Client, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder } from 'discord.js';
 import QRCode from 'qrcode';
 import { summarizeSince, wa, connectWhatsApp } from './whatsapp.js';
 import { chunk, notify } from './notify.js';
+import { ask } from './ask.js';
 
 const QR_WAIT_MIN = 3; // give up showing QR codes after this long
 
@@ -20,6 +22,10 @@ const COMMANDS = [
     .setDescription('Link WhatsApp (shows a QR code to scan)')
     .addBooleanOption((o) =>
       o.setName('fresh').setDescription('Force a brand-new link even if it looks connected')),
+  new SlashCommandBuilder()
+    .setName('ask')
+    .setDescription('Ask about your WhatsApp chats or coursework')
+    .addStringOption((o) => o.setName('question').setDescription('Your question').setRequired(true)),
 ];
 
 const ago = (ms) => `${Math.round((Date.now() - ms) / 1000)}s ago`;
@@ -110,6 +116,16 @@ export function startDiscordBot() {
     try {
       if (i.commandName === 'connect') return await connectFlow(i, { force: i.options.getBoolean('fresh') ?? false });
 
+      if (i.commandName === 'ask') {
+        const env = process.env;
+        const scope = i.channelId === env.DISCORD_CHANNEL_WHATSAPP ? 'whatsapp' : i.channelId === env.DISCORD_CHANNEL_SCHOOL ? 'school' : 'all';
+        const q = i.options.getString('question');
+        const [first, ...rest] = chunk(`❓ **${q}**\n${await ask(q, scope)}`);
+        await i.editReply({ content: first, allowedMentions: { parse: [] } });
+        for (const part of rest) await i.followUp({ content: part, allowedMentions: { parse: [] } });
+        return;
+      }
+
       if (i.commandName === 'summary') {
         if (wa.status !== 'ready') return await connectFlow(i, { notice: '⚠️ **WhatsApp not linked.** Connect first, then run `/summary` again.' });
         const text = await summarizeSince(i.options.getInteger('hours') ?? 24);
@@ -129,5 +145,5 @@ export function startDiscordBot() {
   });
 
   client.login(process.env.DISCORD_BOT_TOKEN).catch((err) =>
-    notify(`⚠️ Discord bot login failed: ${err.message}`).catch(console.error));
+    notify(`⚠️ Discord bot login failed: ${err.message}`, 'troubleshoot').catch(console.error));
 }

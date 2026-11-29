@@ -20,7 +20,7 @@ async function safely(name, job, hideSecret) {
     console.error(name, err);
     let msg = String(err.message);
     if (hideSecret) msg = msg.replaceAll(hideSecret, '[link]');
-    await notify(`⚠️ ${name} failed: ${msg}`).catch(console.error);
+    await notify(`⚠️ ${name} failed: ${msg}`, 'troubleshoot').catch(console.error);
   }
 }
 

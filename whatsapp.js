@@ -9,7 +9,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { db } from './db.js';
 import { alert, notify } from './notify.js';
-import { fmt } from './brightspace.js';
+import { dueText, fmt } from './brightspace.js';
 
 const { Client, LocalAuth } = wwebjs;
 
@@ -169,7 +169,7 @@ export async function connectWhatsApp({ fresh = false, quiet = false, attempt = 
     watchdog = setTimeout(() => {
       if (!current() || wa.status === 'ready') return;
       setStatus('stuck');
-      notify('⚠️ WhatsApp got stuck loading (saved login is probably damaged). Run `/connect` to relink.').catch(console.error);
+      notify('⚠️ WhatsApp got stuck loading (saved login is probably damaged). Run `/connect` to relink.', 'troubleshoot').catch(console.error);
     }, 5 * 60 * 1000);
   };
   armWatchdog();
@@ -180,7 +180,7 @@ export async function connectWhatsApp({ fresh = false, quiet = false, attempt = 
     wa.qr = qr;
     if (wa.status !== 'qr') {
       setStatus('qr');
-      if (!quiet) notify('⚠️ WhatsApp needs linking. Run `/connect` in Discord to get the QR code.').catch(console.error);
+      if (!quiet) notify('⚠️ WhatsApp needs linking. Run `/connect` in Discord to get the QR code.', 'troubleshoot').catch(console.error);
     }
     wa.emit('qr', qr);
     console.log(await QRCode.toString(qr, { type: 'terminal', small: true })); // fallback if Discord is down
@@ -206,7 +206,7 @@ export async function connectWhatsApp({ fresh = false, quiet = false, attempt = 
     const missing = GROUPS.filter((g) => !names.includes(g));
     // "Connected" is shown by the status channel name; only speak up if a chat is missing
     if (missing.length) {
-      await notify(`⚠️ WhatsApp chats not found (check exact names in WA_GROUPS): ${missing.join(', ')}`).catch(console.error);
+      await notify(`⚠️ WhatsApp chats not found (check exact names in WA_GROUPS): ${missing.join(', ')}`, 'troubleshoot').catch(console.error);
     }
   });
 
@@ -217,7 +217,7 @@ export async function connectWhatsApp({ fresh = false, quiet = false, attempt = 
     clearTimeout(watchdog);
     setStatus('disconnected');
     console.error('WhatsApp', why);
-    notify(`⚠️ WhatsApp ${why}. Run \`/connect\` to relink.`).catch(console.error);
+    notify(`⚠️ WhatsApp ${why}. Run \`/connect\` to relink.`, 'troubleshoot').catch(console.error);
   };
   client.on('auth_failure', (m) => lost(`login failed (${m})`));
   client.on('disconnected', (reason) => lost(`disconnected (${reason})`));
@@ -258,7 +258,7 @@ const DIGEST_SCHEMA = {
     for_you: {
       type: 'array',
       items: POINT,
-      description: 'Each thing I need to know or act on, one short sentence each. Empty if nothing.',
+      description: 'Each thing I need to know or act on, one short sentence each, with its due date/time if one is mentioned. Empty if nothing.',
     },
     summary: {
       type: 'array',
@@ -271,7 +271,8 @@ const DIGEST_SCHEMA = {
 };
 
 // Ask Claude what in these messages concerns me. Returns { for_you: string[], summary: string }.
-async function summarize(rows, heading) {
+// earlier = today's previous wa_digests rows, so follow-ups to a morning topic make sense at 4 PM.
+async function summarize(rows, heading, earlier = []) {
   let transcript = '';
   let lastChat = null;
   for (const r of [...rows].sort((a, b) => a.chat.localeCompare(b.chat) || a.ts.localeCompare(b.ts))) {
@@ -291,7 +292,7 @@ async function summarize(rows, heading) {
     model: 'claude-haiku-5-5',
     max_tokens: 4000,
     system,
-    messages: [{ role: 'user', content: `${heading}:\n${transcript}` }],
+    messages: [{ role: 'user', content: earlierText(earlier) + `${heading}:\n${transcript}` }],
     output_config: { format: { type: 'json_schema', schema: DIGEST_SCHEMA } },
   });
   if (res.stop_reason !== 'end_turn') throw new Error(`Claude stopped early: ${res.stop_reason}`);
@@ -301,19 +302,40 @@ async function summarize(rows, heading) {
 
 const forYouText = (points) => tree(points, '✅ Nothing for you.');
 
+const earlierText = (earlier) => !earlier.length ? '' :
+  `Earlier summaries from today, for context only: use them to understand topics that continue, ` +
+  `but don't repeat old points unless there's something new.\n\n` +
+  earlier.map((d) => `[${fmt(d.created_at)}]\nFor me:\n${forYouText(JSON.parse(d.for_you))}\nOther:\n${d.summary}`).join('\n\n') +
+  '\n\n---\n\n';
+
+// Digests since local midnight of the day these messages started (so the 12 AM run still sees that day's).
+function digestsSameDay(firstTs) {
+  const dayStart = new Date(firstTs);
+  dayStart.setHours(0, 0, 0, 0);
+  return db.prepare('SELECT created_at, for_you, summary FROM wa_digests WHERE created_at >= ? ORDER BY created_at').all(dayStart.toISOString());
+}
+
 // Scheduled digest: only messages not yet summarized, then marks them done.
-export async function runDigest() {
+// The 8 AM one is the morning brief: overnight messages plus tasks due, sent even if no messages.
+export async function runDigest(now = new Date()) {
+  const morning = now.getHours() === 8;
   const rows = db.prepare('SELECT rowid, * FROM wa_messages WHERE digested = 0 ORDER BY ts').all();
-  if (!rows.length) return 0; // nothing new: skip the API call
+  if (!rows.length && !morning) return 0; // nothing new: skip the API call
 
-  const { for_you, summary } = await summarize(rows, 'Messages since the last summary');
-  db.prepare('INSERT INTO wa_digests (message_count, for_you, summary) VALUES (?, ?, ?)')
-    .run(rows.length, JSON.stringify(for_you), summary);
-  // Mark done only after success, so a failed run retries the same messages next time
-  db.prepare('UPDATE wa_messages SET digested = 1 WHERE digested = 0 AND rowid <= ?').run(Math.max(...rows.map((r) => r.rowid)));
-
-  await alert('whatsapp', 'digest',
-    `💬 **WhatsApp digest** (${rows.length} messages since ${fmt(rows[0].ts)})\n\n**For you**\n${forYouText(for_you)}\n\n**Everything else**\n${summary}`);
+  let body = 'No new messages.';
+  if (rows.length) {
+    const { for_you, summary } = await summarize(rows, 'Messages since the last summary', digestsSameDay(rows[0].ts));
+    db.prepare('INSERT INTO wa_digests (message_count, for_you, summary) VALUES (?, ?, ?)')
+      .run(rows.length, JSON.stringify(for_you), summary);
+    // Mark done only after success, so a failed run retries the same messages next time
+    db.prepare('UPDATE wa_messages SET digested = 1 WHERE digested = 0 AND rowid <= ?').run(Math.max(...rows.map((r) => r.rowid)));
+    body = `**For you**\n${forYouText(for_you)}\n\n**Everything else**\n${summary}`;
+  }
+  const since = rows.length ? ` (${rows.length} messages since ${fmt(rows[0].ts)})` : '';
+  const text = morning
+    ? `☀️ **Morning brief, ${now.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}**${since}\n\n${body}\n\n📚 **Tasks**\n${dueText(now)}`
+    : `💬 **WhatsApp digest**${since}\n\n${body}`;
+  await alert('whatsapp', morning ? 'brief' : 'digest', text);
   return rows.length;
 }
 

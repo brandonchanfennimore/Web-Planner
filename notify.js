@@ -21,11 +21,11 @@ export function chunk(text, limit = LIMIT) {
   return parts;
 }
 
-// source picks the channel: whatsapp / brightspace get their own if set, everything else the main one.
+// source picks the channel: whatsapp / brightspace / troubleshoot get their own if set, everything else the main one.
 export async function notify(text, source) {
   const env = process.env;
   const token = env.DISCORD_BOT_TOKEN;
-  const channel = { whatsapp: env.DISCORD_CHANNEL_WHATSAPP, brightspace: env.DISCORD_CHANNEL_SCHOOL }[source] || env.DISCORD_CHANNEL_ID;
+  const channel = { whatsapp: env.DISCORD_CHANNEL_WHATSAPP, brightspace: env.DISCORD_CHANNEL_SCHOOL, troubleshoot: env.DISCORD_CHANNEL_TROUBLESHOOT }[source] || env.DISCORD_CHANNEL_ID;
   if (!token || !channel) throw new Error('DISCORD_BOT_TOKEN or DISCORD_CHANNEL_ID missing from .env');
   rest ??= new REST().setToken(token); // handles Discord's rate limits (429) automatically
 

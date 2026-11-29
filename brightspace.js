@@ -81,16 +81,11 @@ export function tag(title) {
   return '';
 }
 
-// 8 AM digest to #coursework: everything due today, then the next 2 weeks.
-// Sends once per day; if the bot was down at 8, sends as soon as it's back.
-export async function morningDigest(now = new Date()) {
+// Due today + next 2 weeks, as Discord text. Also used by the USG morning brief.
+export function dueText(now = new Date()) {
   const midnight = new Date(now).setHours(0, 0, 0, 0); // local midnight (TZ from .env)
   const day = 24 * 60 * 60 * 1000;
   const iso = (ms) => new Date(ms).toISOString();
-  if (now.getHours() < 8) return 'too early';
-  const sent = db.prepare("SELECT 1 FROM alerts WHERE kind = 'morning' AND created_at >= ?").get(iso(midnight));
-  if (sent) return 'already sent';
-
   const between = db.prepare(`
     SELECT title, course, due FROM assignments
     WHERE due >= ? AND due < ? AND done = 0 AND (kind IS NULL OR kind != 'Available')
@@ -98,11 +93,21 @@ export async function morningDigest(now = new Date()) {
   const line = (a) => `• ${tag(a.title)}${fmt(a.due)}: **${a.title}** (${a.course})`;
   const today = between.all(iso(midnight), iso(midnight + day));
   const later = between.all(iso(midnight + day), iso(midnight + 15 * day));
+  return `**Due today**\n${today.map(line).join('\n') || 'Nothing due today 🎉'}\n\n` +
+    `**Next 2 weeks**\n${later.map(line).join('\n') || 'Nothing scheduled.'}`;
+}
+
+// 8 AM digest to #coursework: everything due today, then the next 2 weeks.
+// Sends once per day; if the bot was down at 8, sends as soon as it's back.
+export async function morningDigest(now = new Date()) {
+  const midnight = new Date(now).setHours(0, 0, 0, 0); // local midnight (TZ from .env)
+  const iso = (ms) => new Date(ms).toISOString();
+  if (now.getHours() < 8) return 'too early';
+  const sent = db.prepare("SELECT 1 FROM alerts WHERE kind = 'morning' AND created_at >= ?").get(iso(midnight));
+  if (sent) return 'already sent';
 
   await alert('brightspace', 'morning',
-    `☀️ **Good morning! ${now.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}**\n\n` +
-    `**Due today**\n${today.map(line).join('\n') || 'Nothing due today 🎉'}\n\n` +
-    `**Next 2 weeks**\n${later.map(line).join('\n') || 'Nothing scheduled.'}`);
+    `☀️ **Good morning! ${now.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}**\n\n` + dueText(now));
   return 'sent';
 }
 
