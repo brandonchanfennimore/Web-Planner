@@ -94,7 +94,7 @@ async function saveMessage(msg, chatName, { backfill = false } = {}) {
 
   const { changes } = insertMsg.run(msg.id._serialized, chatName, author, body, msg.fromMe ? 1 : 0, ts, reason);
   if (reason && changes) {
-    await alert('whatsapp', reason, `🔔 **${LABEL[reason]}** in *${chatName}*\n**${author}:** ${body}`);
+    await alert('whatsapp', reason, `🔔 **${LABEL[reason]}** in *${chatName}*\n**${author}:** ${body}`, true);
   }
   return changes;
 }
@@ -323,19 +323,21 @@ export async function runDigest(now = new Date()) {
   if (!rows.length && !morning) return 0; // nothing new: skip the API call
 
   let body = 'No new messages.';
+  let forMe = false;
   if (rows.length) {
     const { for_you, summary } = await summarize(rows, 'Messages since the last summary', digestsSameDay(rows[0].ts));
     db.prepare('INSERT INTO wa_digests (message_count, for_you, summary) VALUES (?, ?, ?)')
       .run(rows.length, JSON.stringify(for_you), summary);
     // Mark done only after success, so a failed run retries the same messages next time
     db.prepare('UPDATE wa_messages SET digested = 1 WHERE digested = 0 AND rowid <= ?').run(Math.max(...rows.map((r) => r.rowid)));
+    forMe = for_you.length > 0;
     body = `**For you**\n${forYouText(for_you)}\n\n**Everything else**\n${summary}`;
   }
   const since = rows.length ? ` (${rows.length} messages since ${fmt(rows[0].ts)})` : '';
   const text = morning
     ? `☀️ **Morning brief, ${now.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}**${since}\n\n${body}\n\n📚 **Tasks**\n${dueText(now)}`
     : `💬 **WhatsApp digest**${since}\n\n${body}`;
-  await alert('whatsapp', morning ? 'brief' : 'digest', text);
+  await alert('whatsapp', morning ? 'brief' : 'digest', text, forMe); // ping only if something is for you
   return rows.length;
 }
 

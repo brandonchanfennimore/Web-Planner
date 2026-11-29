@@ -69,7 +69,7 @@ export async function checkBrightspace() {
   const list = upcoming.map((a) => `• ${fmt(a.due)}: **${a.title}** (${a.course})`).join('\n') || 'Nothing coming up 🎉';
 
   const header = firstRun ? '📚 **Brightspace connected.**' : `📚 **Brightspace: ${changes.length} new/changed**\n${lines.join('\n')}`;
-  await alert('brightspace', firstRun ? 'initial' : 'changes', `${header}\n\n**Coming up**\n${list}`);
+  await alert('brightspace', firstRun ? 'initial' : 'changes', `${header}\n\n**Coming up**\n${list}`, !firstRun);
   return changes.length;
 }
 

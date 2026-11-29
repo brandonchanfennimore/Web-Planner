@@ -22,26 +22,29 @@ export function chunk(text, limit = LIMIT) {
 }
 
 // source picks the channel: whatsapp / brightspace / troubleshoot get their own if set, everything else the main one.
-export async function notify(text, source) {
+// ping: @-mention you (DISCORD_USER_ID). Other mentions in the text never ping.
+export async function notify(text, source, ping = false) {
   const env = process.env;
   const token = env.DISCORD_BOT_TOKEN;
   const channel = { whatsapp: env.DISCORD_CHANNEL_WHATSAPP, brightspace: env.DISCORD_CHANNEL_SCHOOL, troubleshoot: env.DISCORD_CHANNEL_TROUBLESHOOT }[source] || env.DISCORD_CHANNEL_ID;
   if (!token || !channel) throw new Error('DISCORD_BOT_TOKEN or DISCORD_CHANNEL_ID missing from .env');
+  const me = ping && env.DISCORD_USER_ID;
+  if (me) text = `<@${me}> ${text}`;
   rest ??= new REST().setToken(token); // handles Discord's rate limits (429) automatically
 
   for (const content of chunk(text)) {
     await rest.post(Routes.channelMessages(channel), {
       // allowed_mentions: stops pasted WhatsApp text like "@everyone" from pinging the server
-      body: { content, allowed_mentions: { parse: [] } },
+      body: { content, allowed_mentions: { parse: [], users: me ? [me] : [] } },
     });
   }
 }
 
 // Save to the database first (so nothing is lost if Discord is down), then post.
-export async function alert(source, kind, text) {
+export async function alert(source, kind, text, ping = false) {
   const { db } = await import('./db.js');
   db.prepare('INSERT INTO alerts (source, kind, text) VALUES (?, ?, ?)').run(source, kind, text);
-  await notify(text, source);
+  await notify(text, source, ping);
 }
 
 // Test: npm run test:discord
