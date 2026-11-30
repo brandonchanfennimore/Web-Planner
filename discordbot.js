@@ -8,6 +8,7 @@
 // /calendar <day|week|month> -> everything due today / next 7 days / next 30 days
 // /course <course>  -> everything upcoming for one course (cs235, 235, "software design")
 // /update           -> git pull the newest code from GitHub, then restart
+// /help             -> lists all of these
 // Only the app owner (you) may use them.
 import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, Client, StringSelectMenuBuilder, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder } from 'discord.js';
 import QRCode from 'qrcode';
@@ -55,9 +56,20 @@ const COMMANDS = [
   new SlashCommandBuilder().setName('course').setDescription('Everything upcoming for one course')
     .addStringOption((o) => o.setName('course').setDescription('e.g. cs235, 235, software design').setRequired(true).setAutocomplete(true)),
   new SlashCommandBuilder().setName('update').setDescription('Pull the newest code from GitHub and restart'),
+  new SlashCommandBuilder().setName('help').setDescription('List all commands'),
   new SlashCommandBuilder().setName('scan').setDescription('Find assignments/exams in a saved resource and add the ones you pick')
     .addStringOption((o) => o.setName('resource').setDescription('Start typing its name').setRequired(true).setAutocomplete(true)),
 ];
+
+// /help text, built from COMMANDS so it never goes out of date. [option] = optional.
+export function helpText() {
+  const opts = (list = []) => list.map((o) => (o.required ? ` ${o.name}:` : ` [${o.name}]`)).join('');
+  return '**Commands**\n' + COMMANDS.map((c) => c.toJSON()).map((c) => {
+    const subs = (c.options ?? []).filter((o) => o.type === 1); // subcommands, e.g. /add exam
+    if (!subs.length) return `**/${c.name}**${opts(c.options)} — ${c.description}`;
+    return `**/${c.name}** — ${c.description}\n` + subs.map((s) => `  • \`${s.name}\`${opts(s.options)} — ${s.description}`).join('\n');
+  }).join('\n');
+}
 
 // ---------- /update ----------
 const DIR = new URL('.', import.meta.url).pathname;
@@ -345,6 +357,12 @@ export function startDiscordBot() {
       }
 
       if (i.commandName === 'update') return await update(i);
+      if (i.commandName === 'help') {
+        const [first, ...rest] = chunk(helpText());
+        await i.editReply(first);
+        for (const part of rest) await i.followUp(part);
+        return;
+      }
 
       if (i.commandName === 'course') {
         const [first, ...rest] = chunk(courseText(i.options.getString('course')));
