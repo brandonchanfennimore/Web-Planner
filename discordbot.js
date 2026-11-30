@@ -7,6 +7,7 @@
 // /scan <resource>  -> find dated assignments/exams in a saved resource, add the ones you approve
 // /calendar <day|week|month> -> everything due today / next 7 days / next 30 days
 // /course <course>  -> everything upcoming for one course (cs235, 235, "software design")
+// /courses list|add|edit|remove -> manage your course list
 // /update           -> git pull the newest code from GitHub, then restart
 // /help             -> lists all of these
 // Only the app owner (you) may use them.
@@ -19,7 +20,7 @@ import { promisify } from 'node:util';
 import { summarizeSince, wa, connectWhatsApp } from './whatsapp.js';
 import { chunk, notify } from './notify.js';
 import { ask } from './ask.js';
-import { addEvent, addFound, addResource, addTask, courseText, refreshResource, deleteItem, editItem, findCourses, findItems, finishItem, scanResource } from './add.js';
+import { addCourse, addEvent, addFound, addResource, addTask, courseText, coursesListText, editCourse, removeCourse, refreshResource, deleteItem, editItem, findCourses, findItems, finishItem, scanResource } from './add.js';
 import { db } from './db.js';
 import { calendarText, fmt, tag } from './brightspace.js';
 
@@ -55,6 +56,19 @@ const COMMANDS = [
       .addChoices({ name: 'day', value: 'day' }, { name: 'week (next 7 days)', value: 'week' }, { name: 'month (next 30 days)', value: 'month' })),
   new SlashCommandBuilder().setName('course').setDescription('Everything upcoming for one course')
     .addStringOption((o) => o.setName('course').setDescription('e.g. cs235, 235, software design').setRequired(true).setAutocomplete(true)),
+  new SlashCommandBuilder().setName('courses').setDescription('Your course list')
+    .addSubcommand((s) => s.setName('list').setDescription('Show your courses'))
+    .addSubcommand((s) => s.setName('add').setDescription('Add a course')
+      .addStringOption((o) => o.setName('code').setDescription('e.g. CSCI 235').setRequired(true))
+      .addStringOption((o) => o.setName('name').setDescription('e.g. Software Design and Analysis').setRequired(true))
+      .addStringOption((o) => o.setName('notes').setDescription('Anything the bot should know, e.g. "homework is on WebAssign"')))
+    .addSubcommand((s) => s.setName('edit').setDescription('Change a course (fill in only what changes)')
+      .addStringOption((o) => o.setName('course').setDescription('Start typing it').setRequired(true).setAutocomplete(true))
+      .addStringOption((o) => o.setName('code').setDescription('New code'))
+      .addStringOption((o) => o.setName('name').setDescription('New name'))
+      .addStringOption((o) => o.setName('notes').setDescription('New notes')))
+    .addSubcommand((s) => s.setName('remove').setDescription('Remove a course (its tasks stay)')
+      .addStringOption((o) => o.setName('course').setDescription('Start typing it').setRequired(true).setAutocomplete(true))),
   new SlashCommandBuilder().setName('update').setDescription('Pull the newest code from GitHub and restart'),
   new SlashCommandBuilder().setName('help').setDescription('List all commands'),
   new SlashCommandBuilder().setName('scan').setDescription('Find assignments/exams in a saved resource and add the ones you pick')
@@ -306,8 +320,9 @@ export function startDiscordBot() {
     }
     if (i.isAutocomplete()) { // item list for /edit, /delete, /finished; resource list for /scan
       if (i.user.id !== ownerId) return i.respond([]).catch(console.error);
-      if (i.commandName === 'course') {
-        return i.respond(findCourses(i.options.getFocused()).slice(0, 25)
+      if (i.commandName === 'course' || i.commandName === 'courses') {
+        const listed = (c) => i.commandName === 'course' || c.name; // /courses edit|remove: only your listed ones
+        return i.respond(findCourses(i.options.getFocused()).filter(listed).slice(0, 25)
           .map((c) => ({ name: `${c.code}${c.name ? `: ${c.name}` : ''}`.slice(0, 100), value: c.code }))).catch(console.error);
       }
       if (i.commandName === 'scan') {
@@ -357,6 +372,13 @@ export function startDiscordBot() {
       }
 
       if (i.commandName === 'update') return await update(i);
+      if (i.commandName === 'courses') {
+        const sub = i.options.getSubcommand();
+        const opt = Object.fromEntries((i.options.data[0].options ?? []).map((o) => [o.name, o.value]));
+        const reply = sub === 'list' ? coursesListText() : sub === 'add' ? addCourse(opt)
+          : sub === 'edit' ? editCourse(opt.course, opt) : removeCourse(opt.course);
+        return await i.editReply({ content: reply, allowedMentions: { parse: [] } });
+      }
       if (i.commandName === 'help') {
         const [first, ...rest] = chunk(helpText());
         await i.editReply(first);
@@ -372,7 +394,7 @@ export function startDiscordBot() {
       }
 
       if (i.commandName === 'calendar') {
-        const [first, ...rest] = chunk(calendarText(i.options.getString('range')));
+        const [first, ...rest] = chunk(calendarText(i.options.getString('range'), scopeOf(i.channelId)));
         await i.editReply({ content: first, allowedMentions: { parse: [] } });
         for (const part of rest) await i.followUp({ content: part, allowedMentions: { parse: [] } });
         return;

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { db } from './db.js';
 import { fmt } from './brightspace.js';
 import { notify } from './notify.js';
+import { coursesPrompt } from './add.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const iso = (ms) => new Date(ms).toISOString();
@@ -62,6 +63,7 @@ export async function ask(question, scope, channel = 'cli') {
 
   const system =
     readFileSync(new URL('./about-me.md', import.meta.url), 'utf8') +
+    `\n\n${coursesPrompt()}` +
     `\n\nNow: ${new Date().toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'short' })}.` +
     `\n\nAnswer my question using only the data below. Messages from "Me" are mine.` +
     ` Say who said it and when (e.g. "Sunisha said at 2:10 PM the event is at 4 PM").` +

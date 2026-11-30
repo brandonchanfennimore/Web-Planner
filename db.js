@@ -80,6 +80,13 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   );
 
+  -- Your courses: /courses add|edit|remove. Read by /course, /scan and /ask.
+  CREATE TABLE IF NOT EXISTS courses (
+    code  TEXT PRIMARY KEY COLLATE NOCASE,  -- 'CSCI 235'
+    name  TEXT NOT NULL,                    -- 'Software Design and Analysis'
+    notes TEXT                              -- e.g. 'Homework is on WebAssign'
+  );
+
   -- Extra alert words (e.g. event names). Your future spreadsheet bot inserts here.
   CREATE TABLE IF NOT EXISTS keywords (
     word     TEXT PRIMARY KEY COLLATE NOCASE,

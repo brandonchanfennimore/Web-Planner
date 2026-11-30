@@ -3,6 +3,7 @@ import { checkBrightspace, morningDigest } from './brightspace.js';
 import { connectWhatsApp, stopWhatsApp, runDigest } from './whatsapp.js';
 import { notify } from './notify.js';
 import { recheckResources, startDiscordBot } from './discordbot.js';
+import { checkUsgSheet } from './usgsheet.js';
 
 // WhatsApp's library sometimes throws stray background errors (e.g. "Execution context was
 // destroyed" when a logout reloads the page). Log them instead of crashing the whole bot.
@@ -29,6 +30,9 @@ const digest = () => safely('WhatsApp digest', runDigest);
 
 brightspace();
 setInterval(brightspace, BRIGHTSPACE_EVERY_HOURS * HOUR);
+const usgSheet = () => safely('USG sheet check', checkUsgSheet);
+usgSheet();
+setInterval(usgSheet, BRIGHTSPACE_EVERY_HOURS * HOUR);
 
 // Morning digest: checked every minute, sends once a day at/after 8 AM
 let morningDay; // date already handled, so the check runs once a day

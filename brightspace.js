@@ -100,28 +100,39 @@ export function dueText(now = new Date(), { usg = false } = {}) {
 }
 
 // /calendar: every unfinished task due today / in the next 7 days / next 30 days, grouped by day.
-export function calendarText(range = 'week', now = new Date()) {
+// scope (from the channel): 'school' = coursework only, 'whatsapp' = USG tasks only, 'all' = everything + /add events.
+export function calendarText(range = 'week', scope = 'all', now = new Date()) {
   const days = { day: 1, week: 7, month: 30 }[range];
   const start = new Date(now).setHours(0, 0, 0, 0); // local midnight (TZ from .env)
   const end = start + days * 24 * 60 * 60 * 1000;
   const rows = db.prepare(`
     SELECT title, kind, course, due FROM assignments
     WHERE due >= ? AND due < ? AND done = 0 AND (kind IS NULL OR kind != 'Available')
-    ORDER BY due`).all(new Date(start).toISOString(), new Date(end).toISOString());
+    ORDER BY due`).all(new Date(start).toISOString(), new Date(end).toISOString())
+    .filter((a) => scope === 'all' || (a.course?.toUpperCase() === 'USG') === (scope === 'whatsapp'));
+  if (scope === 'all') {
+    const events = db.prepare('SELECT title, location, start AS due FROM events WHERE start >= ? AND start < ?')
+      .all(new Date(start).toISOString(), new Date(end).toISOString()).map((e) => ({ ...e, event: true }));
+    rows.push(...events);
+    rows.sort((a, b) => a.due.localeCompare(b.due));
+  }
 
   const dayName = (iso) => new Date(iso).toLocaleDateString('en-US', { timeZone: process.env.TZ || 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' });
-  const header = `🗓️ **${{ day: 'Today', week: 'Next 7 days', month: 'Next 30 days' }[range]}** ` +
+  const header = `🗓️ **${{ day: 'Today', week: 'Next 7 days', month: 'Next 30 days' }[range]}${{ school: ', coursework', whatsapp: ', USG' }[scope] ?? ''}** ` +
     `(${dayName(new Date(start).toISOString())}${days > 1 ? ` – ${dayName(new Date(end - 1).toISOString())}` : ''})`;
   return header + '\n' + (groupByDay(rows) || 'Nothing due 🎉');
 }
 
-// Tasks grouped under day headings (rows need title, kind, course, due). Used by /calendar and /course.
+// Tasks grouped under day headings (rows need title, kind, course, due; events: event, title, location, due).
+// Used by /calendar and /course.
 export function groupByDay(rows) {
   const opt = { timeZone: process.env.TZ || 'America/New_York' };
   const dayName = (iso) => new Date(iso).toLocaleDateString('en-US', { ...opt, weekday: 'short', month: 'short', day: 'numeric' });
   const time = (iso) => new Date(iso).toLocaleTimeString('en-US', { ...opt, hour: 'numeric', minute: '2-digit' });
   return [...Map.groupBy(rows, (a) => dayName(a.due))]
-    .map(([d, list]) => `\n**${d}**\n` + list.map((a) => `• ${time(a.due)} ${tag(`${a.title} ${a.kind ?? ''}`)}**${a.title}** (${a.course})`).join('\n'))
+    .map(([d, list]) => `\n**${d}**\n` + list.map((a) => a.event
+      ? `• ${time(a.due)} 📅 **${a.title}**${a.location ? ` @ ${a.location}` : ''}`
+      : `• ${time(a.due)} ${tag(`${a.title} ${a.kind ?? ''}`)}**${a.title}** (${a.course})`).join('\n'))
     .join('\n');
 }
 

@@ -1,7 +1,6 @@
 // /add: your own tasks, events and resources (things Brightspace / WhatsApp don't know about).
 import Anthropic from '@anthropic-ai/sdk';
 import { db } from './db.js';
-import { readFileSync } from 'node:fs';
 import { fmt, groupByDay } from './brightspace.js';
 
 const MAX_BYTES = 20 * 1024 * 1024;
@@ -88,7 +87,7 @@ export function finishItem(ref) {
 export function deleteItem(ref) {
   const { isTask, id, row } = getItem(ref);
   if (isTask && row.hash !== 'manual') {
-    throw new Error(`**${row.title}** comes from Brightspace and would come back on the next sync. Use \`/finished\` to hide it.`);
+    throw new Error(`**${row.title}** comes from Brightspace or the USG sheet and would come back on the next sync. Use \`/finished\` to hide it.`);
   }
   db.prepare(isTask ? 'DELETE FROM assignments WHERE uid = ?' : 'DELETE FROM events WHERE id = ?').run(id);
   return `🗑️ Deleted **${row.title}**.`;
@@ -165,7 +164,7 @@ export async function scanResource(id) {
     system: `Today is ${new Date().toDateString()}. List every graded item with a due date or exam date in this document:` +
       ` assignments, homework, labs, quizzes, exams, projects. Use the date it's due or held, not the date it's assigned.` +
       ` Skip lectures, readings and holidays unless something is due. If the year isn't written, infer it from the document's term.` +
-      ` Never invent items or dates.\n\nAbout me and my courses:\n` + readFileSync(new URL('./about-me.md', import.meta.url), 'utf8'),
+      ` Never invent items or dates.\n\n` + coursesPrompt(),
     messages: [{ role: 'user', content: `# ${r.title} (${r.source})\n${r.text}` }],
     output_config: { format: { type: 'json_schema', schema: TASKS_SCHEMA } },
   });
@@ -187,15 +186,50 @@ export const addFound = (it) => addTask(it.type, { title: it.title, date: it.dat
 
 // ---------- /course ----------
 
-// Your courses: the "My courses" list in about-me.md ("- CSCI 235: Software Design and Analysis ..."),
-// plus any other course with upcoming tasks.
+// Your courses (courses table), plus any other course with upcoming tasks.
 export function courses() {
-  const mine = [...readFileSync(new URL('./about-me.md', import.meta.url), 'utf8')
-    .matchAll(/^- ([A-Z]{2,5} \d{3,5}): ([^.(\n]+)/gm)].map((m) => ({ code: m[1], name: m[2].trim() }));
+  const mine = db.prepare('SELECT code, name, notes FROM courses ORDER BY code').all();
   const other = db.prepare("SELECT DISTINCT course FROM assignments WHERE due >= ? AND done = 0 AND coalesce(course, '') != ''")
     .all(new Date().toISOString()).map((r) => r.course).filter((c) => !mine.some((m) => sameCourse(m.code, c)));
   return [...mine, ...other.map((code) => ({ code, name: '' }))];
 }
+
+// For AI prompts: one line per course
+export const coursesPrompt = () => 'My courses:\n' + (db.prepare('SELECT * FROM courses ORDER BY code').all()
+  .map((c) => `- ${c.code}: ${c.name}${c.notes ? `. ${c.notes}` : ''}`).join('\n') || 'None listed.');
+
+// 'cs 235' / 'csci235' -> 'CS 235' / 'CSCI 235'
+function courseCodeOf(code) {
+  const m = code.trim().match(/^([a-z]{2,5}) ?(\d{3,5})$/i);
+  if (!m) throw new Error(`Course code should look like "CSCI 235", not "${code}".`);
+  return `${m[1].toUpperCase()} ${m[2]}`;
+}
+
+export function addCourse({ code, name, notes }) {
+  code = courseCodeOf(code);
+  if (db.prepare('SELECT 1 FROM courses WHERE code = ?').get(code)) throw new Error(`${code} is already a course. Use \`/courses edit\`.`);
+  db.prepare('INSERT INTO courses (code, name, notes) VALUES (?, ?, ?)').run(code, name.trim(), notes ?? null);
+  return `📘 Added **${code}: ${name.trim()}**.`;
+}
+
+// Only the fields you fill in change. A new code also renames it on tasks you added.
+export function editCourse(course, { code, name, notes }) {
+  const old = db.prepare('SELECT * FROM courses WHERE code = ?').get(course);
+  if (!old) throw new Error(`${course} isn't in your course list. Use \`/courses add\`.`);
+  const next = code ? courseCodeOf(code) : old.code;
+  db.prepare('UPDATE courses SET code = ?, name = ?, notes = ? WHERE code = ?').run(next, name?.trim() || old.name, notes ?? old.notes, old.code);
+  const moved = next === old.code ? 0 : db.prepare("UPDATE assignments SET course = ? WHERE hash = 'manual' AND course = ?").run(next, old.code).changes;
+  return `✏️ Updated **${next}: ${name?.trim() || old.name}**${moved ? ` (moved ${moved} task${moved === 1 ? '' : 's'} to the new code)` : ''}.`;
+}
+
+export function removeCourse(course) {
+  const { changes } = db.prepare('DELETE FROM courses WHERE code = ?').run(course);
+  if (!changes) throw new Error(`${course} isn't in your course list.`);
+  return `🗑️ Removed **${course}** from your courses. Its tasks stay (use \`/finished\` or \`/delete\` for those).`;
+}
+
+export const coursesListText = () => '📘 **Your courses**\n' + (db.prepare('SELECT * FROM courses ORDER BY code').all()
+  .map((c) => `• **${c.code}**: ${c.name}${c.notes ? ` (${c.notes})` : ''}`).join('\n') || 'None yet. Use `/courses add`.');
 
 // "cs235", "235", "csci 23500" match by course number; "software design", "calc 2" by words
 // (each typed word starts a word of the code/name; II counts as 2).
@@ -209,7 +243,7 @@ export function findCourses(query) {
 
 export function courseText(query) {
   const c = findCourses(query)[0];
-  if (!c) throw new Error(`No course matches "${query}". Add it to the "My courses" list in about-me.md.`);
+  if (!c) throw new Error(`No course matches "${query}". Add it with \`/courses add\`.`);
   const rows = db.prepare(`SELECT title, kind, course, due FROM assignments
     WHERE due >= ? AND done = 0 AND (kind IS NULL OR kind != 'Available') ORDER BY due`)
     .all(new Date(new Date().setHours(0, 0, 0, 0)).toISOString()).filter((a) => sameCourse(a.course, c.code));
@@ -309,6 +343,18 @@ if (import.meta.main) {
   const hw = (t) => ({ title: t, course: '', due });
   assert.ok(!isDuplicate(hw('8.4 Homework- Other Convergence Tests'), [hw('8.3 Homework- The Integral & Comparison Tests')]));
   assert.ok(isDuplicate(hw('8.3 Homework'), [hw('8.3 Homework- The Integral & Comparison Tests')]));
+  // courses: add / edit (rename moves added tasks) / remove, on a throwaway course
+  addCourse({ code: 'zz 999', name: 'Test Course' });
+  assert.throws(() => addCourse({ code: 'ZZ 999', name: 'Dup' }));
+  assert.throws(() => addCourse({ code: 'Calc', name: 'Bad code' }));
+  addTask('quiz', { title: 'zzTest course quiz', date: '12/20', course: 'ZZ 999' });
+  assert.match(editCourse('ZZ 999', { code: 'zz998', notes: 'n' }), /moved 1 task/);
+  const zq = findItems('zzTest course', { events: false })[0].value;
+  assert.equal(getItem(zq).row.course, 'ZZ 998');
+  deleteItem(zq);
+  removeCourse('ZZ 998');
+  assert.equal(findCourses('zz').length, 0);
+
   assert.equal(findCourses('cs235')[0]?.code, 'CSCI 235');
   assert.equal(findCourses('software design and analysis')[0]?.code, 'CSCI 235');
   assert.equal(findCourses('calc 2')[0]?.code, 'MATH 155');
