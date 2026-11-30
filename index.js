@@ -1,6 +1,6 @@
 // Main program: npm start
 import { checkBrightspace, morningDigest } from './brightspace.js';
-import { connectWhatsApp, stopWhatsApp, runDigest } from './whatsapp.js';
+import { classChatDigest, connectWhatsApp, stopWhatsApp, runDigest } from './whatsapp.js';
 import { notify } from './notify.js';
 import { recheckResources, startDiscordBot } from './discordbot.js';
 import { checkUsgSheet } from './usgsheet.js';
@@ -58,6 +58,7 @@ setInterval(() => {
   digestSlot = slot;
   digest();
   if (now.getHours() === 8) safely('Link recheck', recheckResources); // e.g. CSCI 235 schedule page
+  if (now.getHours() === 8) safely('Class chat digest', classChatDigest); // /groups chats set to coursework
 }, 60 * 1000);
 
 // On Ctrl+C / pm2 stop: close WhatsApp's Chrome properly so the login is saved intact,

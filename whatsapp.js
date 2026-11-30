@@ -37,24 +37,36 @@ class PatchedLocalAuth extends LocalAuth {
     };
   }
 }
-// Watched group chats: WA_GROUPS from .env until the first /groups change, then the list saved in the database
-export const groups = () => JSON.parse(setting('wa_groups') ?? 'null') ??
-  (process.env.WA_GROUPS || '').split('|').map((s) => s.trim()).filter(Boolean);
+// Watched group chats, each tied to a channel: { 'Office Hours': 'usg', 'CSCI 235 GC': 'coursework' }.
+// WA_GROUPS from .env (all usg) until the first /groups change, then the map saved in the database.
+const groupMap = () => JSON.parse(setting('wa_groups') ?? 'null') ??
+  Object.fromEntries((process.env.WA_GROUPS || '').split('|').map((s) => s.trim()).filter(Boolean).map((g) => [g, 'usg']));
+export const groups = () => Object.keys(groupMap());
+// Chats tied to #coursework, as JSON for SQL: chat IN (SELECT value FROM json_each(?))
+export const schoolChats = () => JSON.stringify(Object.entries(groupMap()).filter(([, c]) => c === 'coursework').map(([g]) => g));
 
 // /groups add|remove|list. Adding checks the name against your real WhatsApp groups when connected.
-export function groupsCommand(sub, name = '') {
-  const list = groups();
-  if (sub === 'list') return list.length ? '👀 **Watched WhatsApp chats**\n' + list.map((g) => `• ${g}`).join('\n') : 'No chats watched. Add one with `/groups add`.';
+// Adding a watched chat again with another channel moves it.
+export function groupsCommand(sub, name = '', channel = 'usg') {
+  const map = groupMap();
+  const save = () => setSetting('wa_groups', JSON.stringify(map));
+  if (sub === 'list') {
+    const names = Object.keys(map);
+    return names.length ? '👀 **Watched WhatsApp chats**\n' + names.map((g) => `• ${g} → #${map[g]}`).join('\n') : 'No chats watched. Add one with `/groups add`.';
+  }
   if (sub === 'add') {
     const real = wa.groupNames?.find((g) => g.toLowerCase() === name.trim().toLowerCase());
     if (wa.groupNames && !real) return `⚠️ No WhatsApp group called "${name}". Pick one from the list as you type.`;
     name = real ?? name.trim();
-    if (list.includes(name)) return `Already watching **${name}**.`;
-    setSetting('wa_groups', JSON.stringify([...list, name]));
-    return `👀 Now watching **${name}**.${real ? '' : " WhatsApp isn't connected, so I couldn't check the name is exact."}`;
+    if (map[name] === channel) return `Already watching **${name}** for #${channel}.`;
+    const moved = map[name];
+    map[name] = channel;
+    save();
+    return `👀 ${moved ? 'Moved' : 'Now watching'} **${name}** → #${channel}.${real ? '' : " WhatsApp isn't connected, so I couldn't check the name is exact."}`;
   }
-  if (!list.includes(name)) return `⚠️ Not watching "${name}".`;
-  setSetting('wa_groups', JSON.stringify(list.filter((g) => g !== name)));
+  if (!map[name]) return `⚠️ Not watching "${name}".`;
+  delete map[name];
+  save();
   return `🙈 Stopped watching **${name}**. Its saved messages stay.`;
 }
 const AUTH_DIR = new URL('./.wwebjs_auth', import.meta.url).pathname;
@@ -113,7 +125,8 @@ async function saveMessage(msg, chatName, { backfill = false } = {}) {
 
   const { changes } = insertMsg.run(msg.id._serialized, chatName, author, body, msg.fromMe ? 1 : 0, ts, reason);
   if (reason && changes) {
-    await alert('whatsapp', reason, `🔔 **${LABEL[reason]}** in *${chatName}*\n**${author}:** ${body}`, true);
+    const source = JSON.parse(schoolChats()).includes(chatName) ? 'brightspace' : 'whatsapp'; // #coursework or #usg
+    await alert(source, reason, `🔔 **${LABEL[reason]}** in *${chatName}*\n**${author}:** ${body}`, true);
   }
   return changes;
 }
@@ -340,7 +353,7 @@ function digestsSameDay(firstTs) {
 // The 8 AM one is the morning brief: overnight messages plus USG tasks (/add with course USG), sent even if no messages.
 export async function runDigest(now = new Date()) {
   const morning = now.getHours() === 8;
-  const rows = db.prepare('SELECT rowid, * FROM wa_messages WHERE digested = 0 ORDER BY ts').all();
+  const rows = db.prepare('SELECT rowid, * FROM wa_messages WHERE digested = 0 AND chat NOT IN (SELECT value FROM json_each(?)) ORDER BY ts').all(schoolChats());
   if (!rows.length && !morning) { // nothing new: skip the API call, just say so
     const last = db.prepare("SELECT created_at FROM alerts WHERE source = 'whatsapp' AND kind IN ('digest', 'brief', 'quiet') ORDER BY id DESC LIMIT 1").get();
     const at = last ? new Date(last.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : null;
@@ -355,7 +368,7 @@ export async function runDigest(now = new Date()) {
     db.prepare('INSERT INTO wa_digests (message_count, for_you, summary) VALUES (?, ?, ?)')
       .run(rows.length, JSON.stringify(for_you), summary);
     // Mark done only after success, so a failed run retries the same messages next time
-    db.prepare('UPDATE wa_messages SET digested = 1 WHERE digested = 0 AND rowid <= ?').run(Math.max(...rows.map((r) => r.rowid)));
+    db.prepare('UPDATE wa_messages SET digested = 1 WHERE rowid IN (SELECT value FROM json_each(?))').run(JSON.stringify(rows.map((r) => r.rowid)));
     forMe = for_you.length > 0;
     body = `**For you**\n${forYouText(for_you)}\n\n**Everything else**\n${summary}`;
   }
@@ -367,12 +380,23 @@ export async function runDigest(now = new Date()) {
   return rows.length;
 }
 
-// On-demand recap of the last N hours (npm run summary). Doesn't affect the scheduled digest.
-export async function summarizeSince(hours = 24) {
-  const since = new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
-  const rows = db.prepare('SELECT * FROM wa_messages WHERE ts >= ? ORDER BY ts').all(since);
+// 8 AM in #coursework: summary of the class chats since the last one. Silent when there's nothing.
+export async function classChatDigest() {
+  const rows = db.prepare('SELECT rowid, * FROM wa_messages WHERE digested = 0 AND chat IN (SELECT value FROM json_each(?)) ORDER BY ts').all(schoolChats());
+  if (!rows.length) return 0;
+  const { for_you, summary } = await summarize(rows, 'Class group chat messages since the last summary');
+  db.prepare('UPDATE wa_messages SET digested = 1 WHERE rowid IN (SELECT value FROM json_each(?))').run(JSON.stringify(rows.map((r) => r.rowid)));
+  await alert('brightspace', 'class-chats', `💬 **Class chats** (${rows.length} messages since ${fmt(rows[0].ts)})\n\n**For you**\n${forYouText(for_you)}\n\n**Everything else**\n${summary}`, for_you.length > 0);
+  return rows.length;
+}
 
-  let text = `📋 **USG recap, last ${hours}h**`;
+// On-demand recap of the last N hours (npm run summary). Doesn't affect the scheduled digest.
+// school = the coursework chats instead of the USG ones.
+export async function summarizeSince(hours = 24, school = false) {
+  const since = new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
+  const rows = db.prepare(`SELECT * FROM wa_messages WHERE ts >= ? AND chat ${school ? '' : 'NOT '}IN (SELECT value FROM json_each(?)) ORDER BY ts`).all(since, schoolChats());
+
+  let text = `📋 **${school ? 'Class chat' : 'USG'} recap, last ${hours}h**`;
   if (rows.length) {
     const { for_you, summary } = await summarize(rows, `Messages from the past ${hours} hours`);
     text += ` (${rows.length} messages)\n\n**For you**\n${forYouText(for_you)}\n\n**Everything else**\n${summary}`;

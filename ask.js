@@ -7,6 +7,7 @@ import { db } from './db.js';
 import { fmt } from './brightspace.js';
 import { notify } from './notify.js';
 import { coursesPrompt } from './add.js';
+import { schoolChats } from './whatsapp.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const iso = (ms) => new Date(ms).toISOString();
@@ -14,9 +15,12 @@ const iso = (ms) => new Date(ms).toISOString();
 const WARN_CHARS = 200_000;
 let warned = false;
 
-function whatsappContext() {
+// #usg sees USG chats, #coursework sees class chats (/groups channel), anywhere else sees all
+function whatsappContext(scope) {
+  const which = { whatsapp: 'AND chat NOT IN (SELECT value FROM json_each(?))', school: 'AND chat IN (SELECT value FROM json_each(?))' }[scope];
   // shortcut: last 14 days only, so the prompt stays small; widen if older questions matter
-  const rows = db.prepare('SELECT * FROM wa_messages WHERE ts >= ? ORDER BY chat, ts').all(iso(Date.now() - 14 * DAY));
+  const rows = db.prepare(`SELECT * FROM wa_messages WHERE ts >= ? ${which ?? ''} ORDER BY chat, ts`)
+    .all(iso(Date.now() - 14 * DAY), ...(which ? [schoolChats()] : []));
   let text = '# WhatsApp messages (last 14 days)\n';
   let lastChat = null;
   for (const r of rows) {
@@ -55,7 +59,7 @@ const FOLLOWUPS = 3; // previous Q&As in the same channel, from the last hour
 
 export async function ask(question, scope, channel = 'cli') {
   const parts = [];
-  if (scope !== 'school') parts.push(whatsappContext());
+  parts.push(whatsappContext(scope));
   if (scope !== 'whatsapp') parts.push(schoolContext());
   parts.push(eventsContext());
   const resources = resourcesContext(scope);

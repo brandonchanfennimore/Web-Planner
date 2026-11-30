@@ -1,5 +1,5 @@
 // Discord bot for slash commands. (Alerts still go through the webhook in notify.js.)
-// /summary [hours]  -> AI recap of the USG WhatsApp chats
+// /summary [hours]  -> AI recap of the USG WhatsApp chats (class chats when run in #coursework)
 // /connect [fresh]  -> relink WhatsApp: shows the QR code right in the chat
 // /ask <question>   -> answers from WhatsApp (#usg), Brightspace (#coursework), or both elsewhere
 // /add <type> ...    -> your own assignment/quiz/exam/project, calendar event, or resource (link/file)
@@ -11,7 +11,7 @@
 // /update           -> git pull the newest code from GitHub, then restart
 // /visualize [on|off] -> show a month grid above /calendar week|month (no option = flip)
 // /habit add|log|edit|delete|view|list -> daily habits with a GitHub-style heatmap
-// /groups add|remove|list -> which WhatsApp chats are watched (saved in the database, not .env)
+// /groups add|remove|list -> which WhatsApp chats are watched, and for #usg or #coursework
 // /help             -> lists all of these
 // Only the app owner (you) may use them.
 import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, Client, StringSelectMenuBuilder, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder } from 'discord.js';
@@ -33,7 +33,7 @@ const QR_WAIT_MIN = 3; // give up showing QR codes after this long
 const COMMANDS = [
   new SlashCommandBuilder()
     .setName('summary')
-    .setDescription('USG WhatsApp recap')
+    .setDescription('WhatsApp recap: USG chats, or class chats when run in #coursework')
     .addIntegerOption((o) =>
       o.setName('hours').setDescription('How far back (default 24)').setMinValue(1).setMaxValue(168)),
   new SlashCommandBuilder()
@@ -80,8 +80,10 @@ const COMMANDS = [
       .addChoices({ name: 'on', value: 'on' }, { name: 'off', value: 'off' })),
   habitCommand(),
   new SlashCommandBuilder().setName('groups').setDescription('Choose which WhatsApp chats are watched')
-    .addSubcommand((s) => s.setName('add').setDescription('Watch a group chat')
-      .addStringOption((o) => o.setName('name').setDescription('Start typing it').setRequired(true).setAutocomplete(true)))
+    .addSubcommand((s) => s.setName('add').setDescription('Watch a group chat for #usg (default) or #coursework; re-add to move it')
+      .addStringOption((o) => o.setName('name').setDescription('Start typing it').setRequired(true).setAutocomplete(true))
+      .addStringOption((o) => o.setName('channel').setDescription('Where its alerts and summaries go (default usg)')
+        .addChoices({ name: 'usg', value: 'usg' }, { name: 'coursework', value: 'coursework' })))
     .addSubcommand((s) => s.setName('remove').setDescription('Stop watching a chat')
       .addStringOption((o) => o.setName('name').setDescription('Start typing it').setRequired(true).setAutocomplete(true)))
     .addSubcommand((s) => s.setName('list').setDescription('Show watched chats')),
@@ -356,9 +358,9 @@ export function startDiscordBot() {
     }
     if (i.isAutocomplete()) { // item list for /edit, /delete, /finished; resource list for /scan
       if (i.user.id !== ownerId) return i.respond([]).catch(console.error);
-      if (i.commandName === 'groups') { // add: your WhatsApp groups not yet watched; remove: watched ones
+      if (i.commandName === 'groups') { // add: all your WhatsApp groups (re-adding moves one); remove: watched ones
         const q = i.options.getFocused().toLowerCase();
-        const pool = i.options.getSubcommand() === 'add' ? (wa.groupNames ?? []).filter((g) => !groups().includes(g)) : groups();
+        const pool = i.options.getSubcommand() === 'add' ? (wa.groupNames ?? []) : groups();
         return i.respond(pool.filter((g) => g.toLowerCase().includes(q)).slice(0, 25).map((g) => ({ name: g.slice(0, 100), value: g }))).catch(console.error);
       }
       if (i.commandName === 'habit') return i.respond(habitNames(i.options.getFocused()).map((n) => ({ name: n, value: n }))).catch(console.error);
@@ -450,7 +452,7 @@ export function startDiscordBot() {
       }
 
       if (i.commandName === 'groups') {
-        return await i.editReply({ content: groupsCommand(i.options.getSubcommand(), i.options.getString('name') ?? ''), allowedMentions: { parse: [] } });
+        return await i.editReply({ content: groupsCommand(i.options.getSubcommand(), i.options.getString('name') ?? '', i.options.getString('channel') ?? 'usg'), allowedMentions: { parse: [] } });
       }
 
       if (i.commandName === 'visualize') {
@@ -481,9 +483,10 @@ export function startDiscordBot() {
 
       if (i.commandName === 'summary') {
         if (wa.status !== 'ready') return await connectFlow(i, { notice: '⚠️ **WhatsApp not linked.** Connect first, then run `/summary` again.' });
-        const text = await summarizeSince(i.options.getInteger('hours') ?? 24);
+        const school = i.channelId === process.env.DISCORD_CHANNEL_SCHOOL; // #coursework: class chats, answered there
+        const text = await summarizeSince(i.options.getInteger('hours') ?? 24, school);
         const usg = process.env.DISCORD_CHANNEL_WHATSAPP || process.env.DISCORD_CHANNEL_ID;
-        if (i.channelId !== usg) { // always lands in #usg; elsewhere just leave a pointer
+        if (!school && i.channelId !== usg) { // always lands in #usg; elsewhere just leave a pointer
           await notify(text, 'whatsapp');
           return await i.editReply(`📋 Posted in <#${usg}>.`);
         }
