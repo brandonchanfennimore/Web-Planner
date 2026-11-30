@@ -10,6 +10,8 @@
 // /courses list|add|edit|remove -> manage your course list
 // /update           -> git pull the newest code from GitHub, then restart
 // /visualize [on|off] -> show a month grid above /calendar week|month (no option = flip)
+// /habit add|log|edit|delete|view|list -> daily habits with a GitHub-style heatmap
+// /groups add|remove|list -> which WhatsApp chats are watched (saved in the database, not .env)
 // /help             -> lists all of these
 // Only the app owner (you) may use them.
 import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, Client, StringSelectMenuBuilder, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder } from 'discord.js';
@@ -18,12 +20,13 @@ import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { summarizeSince, wa, connectWhatsApp } from './whatsapp.js';
+import { summarizeSince, wa, connectWhatsApp, groups, groupsCommand } from './whatsapp.js';
 import { chunk, notify } from './notify.js';
 import { ask } from './ask.js';
 import { addCourse, addEvent, addFound, addResource, addTask, courseText, coursesListText, editCourse, removeCourse, refreshResource, abandonItem, deleteItem, editItem, findCourses, findItems, finishItem, scanResource } from './add.js';
 import { db } from './db.js';
 import { calendarText, fmt, setSetting, setting, tag } from './brightspace.js';
+import { addHabit, deleteHabit, editHabit, habitNames, habitsList, logHabit, viewHabit } from './habits.js';
 
 const QR_WAIT_MIN = 3; // give up showing QR codes after this long
 
@@ -75,6 +78,13 @@ const COMMANDS = [
   new SlashCommandBuilder().setName('visualize').setDescription('Show a calendar grid in /calendar week and month')
     .addStringOption((o) => o.setName('state').setDescription('on or off (leave empty to flip)')
       .addChoices({ name: 'on', value: 'on' }, { name: 'off', value: 'off' })),
+  habitCommand(),
+  new SlashCommandBuilder().setName('groups').setDescription('Choose which WhatsApp chats are watched')
+    .addSubcommand((s) => s.setName('add').setDescription('Watch a group chat')
+      .addStringOption((o) => o.setName('name').setDescription('Start typing it').setRequired(true).setAutocomplete(true)))
+    .addSubcommand((s) => s.setName('remove').setDescription('Stop watching a chat')
+      .addStringOption((o) => o.setName('name').setDescription('Start typing it').setRequired(true).setAutocomplete(true)))
+    .addSubcommand((s) => s.setName('list').setDescription('Show watched chats')),
   new SlashCommandBuilder().setName('help').setDescription('List all commands'),
   new SlashCommandBuilder().setName('scan').setDescription('Find assignments/exams in a saved resource and add the ones you pick')
     .addStringOption((o) => o.setName('resource').setDescription('Start typing its name').setRequired(true).setAutocomplete(true)),
@@ -202,6 +212,27 @@ async function onScanButton(i) {
   return i.followUp({ content: `✅ Added ${added.length}:\n${added.map((it) => `• ${fmt(it.due)}: **${it.title}** (${it.course})`).join('\n')}`.slice(0, 2000), allowedMentions: { parse: [] } });
 }
 
+function habitCommand() {
+  const pick = (o) => o.setName('habit').setDescription('Start typing its name').setRequired(true).setAutocomplete(true);
+  return new SlashCommandBuilder().setName('habit').setDescription('Track daily habits')
+    .addSubcommand((s) => s.setName('add').setDescription('Create a habit')
+      .addStringOption((o) => o.setName('name').setDescription('e.g. Gym, Read, Water').setRequired(true))
+      .addIntegerOption((o) => o.setName('goal').setDescription('Daily target (default 1 = just check it off)').setMinValue(1)))
+    .addSubcommand((s) => s.setName('log').setDescription('Tally a habit (+1 by default)')
+      .addStringOption(pick)
+      .addIntegerOption((o) => o.setName('amount').setDescription('How many (negative to undo)'))
+      .addStringOption((o) => o.setName('date').setDescription('Another day: 12/4 (default today)')))
+    .addSubcommand((s) => s.setName('view').setDescription('GitHub-style history')
+      .addStringOption(pick)
+      .addIntegerOption((o) => o.setName('weeks').setDescription('How far back (default 26)').setMinValue(4).setMaxValue(52)))
+    .addSubcommand((s) => s.setName('list').setDescription('All habits: today, streak, last 7 days'))
+    .addSubcommand((s) => s.setName('edit').setDescription('Rename or change the goal')
+      .addStringOption(pick)
+      .addStringOption((o) => o.setName('name').setDescription('New name'))
+      .addIntegerOption((o) => o.setName('goal').setDescription('New daily target').setMinValue(1)))
+    .addSubcommand((s) => s.setName('delete').setDescription('Delete a habit and its history').addStringOption(pick));
+}
+
 function itemCommand(name, description) {
   return new SlashCommandBuilder().setName(name).setDescription(description)
     .addStringOption((o) => o.setName('item').setDescription('Start typing its name').setRequired(true).setAutocomplete(true));
@@ -325,6 +356,12 @@ export function startDiscordBot() {
     }
     if (i.isAutocomplete()) { // item list for /edit, /delete, /finished; resource list for /scan
       if (i.user.id !== ownerId) return i.respond([]).catch(console.error);
+      if (i.commandName === 'groups') { // add: your WhatsApp groups not yet watched; remove: watched ones
+        const q = i.options.getFocused().toLowerCase();
+        const pool = i.options.getSubcommand() === 'add' ? (wa.groupNames ?? []).filter((g) => !groups().includes(g)) : groups();
+        return i.respond(pool.filter((g) => g.toLowerCase().includes(q)).slice(0, 25).map((g) => ({ name: g.slice(0, 100), value: g }))).catch(console.error);
+      }
+      if (i.commandName === 'habit') return i.respond(habitNames(i.options.getFocused()).map((n) => ({ name: n, value: n }))).catch(console.error);
       if (i.commandName === 'course' || i.commandName === 'courses') {
         const listed = (c) => i.commandName === 'course' || c.name; // /courses edit|remove: only your listed ones
         return i.respond(findCourses(i.options.getFocused()).filter(listed).slice(0, 25)
@@ -396,6 +433,24 @@ export function startDiscordBot() {
         await i.editReply({ content: first, allowedMentions: { parse: [] } });
         for (const part of rest) await i.followUp({ content: part, allowedMentions: { parse: [] } });
         return;
+      }
+
+      if (i.commandName === 'habit') {
+        const sub = i.options.getSubcommand();
+        const opt = Object.fromEntries((i.options.data[0].options ?? []).map((o) => [o.name, o.value]));
+        const reply = {
+          add: () => addHabit(opt),
+          log: () => logHabit(opt.habit, opt),
+          view: () => viewHabit(opt.habit, opt.weeks),
+          list: () => habitsList(),
+          edit: () => editHabit(opt.habit, opt),
+          delete: () => deleteHabit(opt.habit),
+        }[sub]();
+        return await i.editReply({ content: reply, allowedMentions: { parse: [] } });
+      }
+
+      if (i.commandName === 'groups') {
+        return await i.editReply({ content: groupsCommand(i.options.getSubcommand(), i.options.getString('name') ?? ''), allowedMentions: { parse: [] } });
       }
 
       if (i.commandName === 'visualize') {

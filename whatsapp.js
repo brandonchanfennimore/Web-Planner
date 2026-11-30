@@ -9,7 +9,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { db } from './db.js';
 import { alert, notify } from './notify.js';
-import { dueText, fmt } from './brightspace.js';
+import { dueText, fmt, setSetting, setting } from './brightspace.js';
 
 const { Client, LocalAuth } = wwebjs;
 
@@ -37,7 +37,26 @@ class PatchedLocalAuth extends LocalAuth {
     };
   }
 }
-const GROUPS = (process.env.WA_GROUPS || '').split('|').map((s) => s.trim()).filter(Boolean);
+// Watched group chats: WA_GROUPS from .env until the first /groups change, then the list saved in the database
+export const groups = () => JSON.parse(setting('wa_groups') ?? 'null') ??
+  (process.env.WA_GROUPS || '').split('|').map((s) => s.trim()).filter(Boolean);
+
+// /groups add|remove|list. Adding checks the name against your real WhatsApp groups when connected.
+export function groupsCommand(sub, name = '') {
+  const list = groups();
+  if (sub === 'list') return list.length ? '👀 **Watched WhatsApp chats**\n' + list.map((g) => `• ${g}`).join('\n') : 'No chats watched. Add one with `/groups add`.';
+  if (sub === 'add') {
+    const real = wa.groupNames?.find((g) => g.toLowerCase() === name.trim().toLowerCase());
+    if (wa.groupNames && !real) return `⚠️ No WhatsApp group called "${name}". Pick one from the list as you type.`;
+    name = real ?? name.trim();
+    if (list.includes(name)) return `Already watching **${name}**.`;
+    setSetting('wa_groups', JSON.stringify([...list, name]));
+    return `👀 Now watching **${name}**.${real ? '' : " WhatsApp isn't connected, so I couldn't check the name is exact."}`;
+  }
+  if (!list.includes(name)) return `⚠️ Not watching "${name}".`;
+  setSetting('wa_groups', JSON.stringify(list.filter((g) => g !== name)));
+  return `🙈 Stopped watching **${name}**. Its saved messages stay.`;
+}
 const AUTH_DIR = new URL('./.wwebjs_auth', import.meta.url).pathname;
 const LABEL = { mention: 'You were mentioned', reply: 'Someone replied to you', keyword: 'Keyword match' };
 
@@ -81,7 +100,7 @@ const insertMsg = db.prepare(`
 
 async function onMessage(msg) {
   const chat = await msg.getChat();
-  if (!chat.isGroup || !GROUPS.includes(chat.name)) return;
+  if (!chat.isGroup || !groups().includes(chat.name)) return;
   await saveMessage(msg, chat.name);
 }
 
@@ -199,14 +218,16 @@ export async function connectWhatsApp({ fresh = false, quiet = false, attempt = 
     wa.qr = null;
     setStatus('ready');
     wa.emit('ready');
-    const groups = (await client.getChats()).filter((c) => c.isGroup);
-    const names = groups.map((c) => c.name);
-    backfill(groups.filter((c) => GROUPS.includes(c.name)));
+    const chats = (await client.getChats()).filter((c) => c.isGroup);
+    const watched = groups();
+    const names = chats.map((c) => c.name);
+    wa.groupNames = names; // for /groups add
+    backfill(chats.filter((c) => watched.includes(c.name)));
     console.log('All your groups:\n  ' + names.join('\n  '));
-    const missing = GROUPS.filter((g) => !names.includes(g));
+    const missing = watched.filter((g) => !names.includes(g));
     // "Connected" is shown by the status channel name; only speak up if a chat is missing
     if (missing.length) {
-      await notify(`⚠️ WhatsApp chats not found (check exact names in WA_GROUPS): ${missing.join(', ')}`, 'troubleshoot').catch(console.error);
+      await notify(`⚠️ WhatsApp chats not found (fix with /groups): ${missing.join(', ')}`, 'troubleshoot').catch(console.error);
     }
   });
 
