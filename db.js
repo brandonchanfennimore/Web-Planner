@@ -51,6 +51,35 @@ db.exec(`
     summary       TEXT NOT NULL
   );
 
+  -- Your own calendar: /add event (hangouts, appointments, USG events)
+  CREATE TABLE IF NOT EXISTS events (
+    id         INTEGER PRIMARY KEY,
+    title      TEXT NOT NULL,
+    start      TEXT NOT NULL,       -- ISO UTC time
+    location   TEXT,
+    notes      TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  );
+
+  -- /add resource: links and files, read once and saved as text for /ask
+  CREATE TABLE IF NOT EXISTS resources (
+    id         INTEGER PRIMARY KEY,
+    title      TEXT NOT NULL,
+    source     TEXT NOT NULL,       -- the link or file name
+    scope      TEXT NOT NULL,       -- 'whatsapp' / 'school' / 'all': channel it was added in
+    text       TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  );
+
+  -- /ask history, so a follow-up question knows what was just asked in that channel
+  CREATE TABLE IF NOT EXISTS asks (
+    id         INTEGER PRIMARY KEY,
+    channel    TEXT NOT NULL,       -- Discord channel id
+    question   TEXT NOT NULL,
+    answer     TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  );
+
   -- Extra alert words (e.g. event names). Your future spreadsheet bot inserts here.
   CREATE TABLE IF NOT EXISTS keywords (
     word     TEXT PRIMARY KEY COLLATE NOCASE,

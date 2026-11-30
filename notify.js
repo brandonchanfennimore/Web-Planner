@@ -21,12 +21,12 @@ export function chunk(text, limit = LIMIT) {
   return parts;
 }
 
-// source picks the channel: whatsapp / brightspace / troubleshoot get their own if set, everything else the main one.
+// source picks the channel: whatsapp / brightspace / troubleshoot / calendar get their own if set, everything else the main one.
 // ping: @-mention you (DISCORD_USER_ID). Other mentions in the text never ping.
 export async function notify(text, source, ping = false) {
   const env = process.env;
   const token = env.DISCORD_BOT_TOKEN;
-  const channel = { whatsapp: env.DISCORD_CHANNEL_WHATSAPP, brightspace: env.DISCORD_CHANNEL_SCHOOL, troubleshoot: env.DISCORD_CHANNEL_TROUBLESHOOT }[source] || env.DISCORD_CHANNEL_ID;
+  const channel = { whatsapp: env.DISCORD_CHANNEL_WHATSAPP, brightspace: env.DISCORD_CHANNEL_SCHOOL, troubleshoot: env.DISCORD_CHANNEL_TROUBLESHOOT, calendar: env.DISCORD_CHANNEL_CALENDAR }[source] || env.DISCORD_CHANNEL_ID;
   if (!token || !channel) throw new Error('DISCORD_BOT_TOKEN or DISCORD_CHANNEL_ID missing from .env');
   const me = ping && env.DISCORD_USER_ID;
   if (me) text = `<@${me}> ${text}`;

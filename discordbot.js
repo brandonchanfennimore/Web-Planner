@@ -2,12 +2,20 @@
 // /summary [hours]  -> AI recap of the USG WhatsApp chats
 // /connect [fresh]  -> relink WhatsApp: shows the QR code right in the chat
 // /ask <question>   -> answers from WhatsApp (#usg), Brightspace (#coursework), or both elsewhere
+// /add <type> ...    -> your own assignment/quiz/exam/project, calendar event, or resource (link/file)
+// /edit, /delete, /finished <item> -> change a task or event (item list autocompletes)
+// /scan <resource>  -> find dated assignments/exams in a saved resource, add the ones you approve
+// /calendar <day|week|month> -> everything due today / next 7 days / next 30 days
+// /course <course>  -> everything upcoming for one course (cs235, 235, "software design")
 // Only the app owner (you) may use them.
-import { AttachmentBuilder, Client, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder } from 'discord.js';
+import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, Client, StringSelectMenuBuilder, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder } from 'discord.js';
 import QRCode from 'qrcode';
 import { summarizeSince, wa, connectWhatsApp } from './whatsapp.js';
 import { chunk, notify } from './notify.js';
 import { ask } from './ask.js';
+import { addEvent, addFound, addResource, addTask, courseText, refreshResource, deleteItem, editItem, findCourses, findItems, finishItem, scanResource } from './add.js';
+import { db } from './db.js';
+import { calendarText, fmt, tag } from './brightspace.js';
 
 const QR_WAIT_MIN = 3; // give up showing QR codes after this long
 
@@ -26,7 +34,134 @@ const COMMANDS = [
     .setName('ask')
     .setDescription('Ask about your WhatsApp chats or coursework')
     .addStringOption((o) => o.setName('question').setDescription('Your question').setRequired(true)),
+  addCommand(),
+  itemCommand('edit', 'Change a task or event (fill in only what changes)')
+    .addStringOption((o) => o.setName('title').setDescription('New name'))
+    .addStringOption((o) => o.setName('date').setDescription('New day: 12/4, 12/4/2026 or 2026-12-04'))
+    .addStringOption((o) => o.setName('time').setDescription('New time: 4pm, 4:30pm or 16:00'))
+    .addStringOption((o) => o.setName('course').setDescription('New course (tasks)'))
+    .addStringOption((o) => o.setName('location').setDescription('New location (events)'))
+    .addStringOption((o) => o.setName('notes').setDescription('New details')),
+  itemCommand('delete', 'Delete a task or event you added'),
+  itemCommand('finished', 'Mark a task done (hides it from lists)'),
+  new SlashCommandBuilder().setName('calendar').setDescription('Everything due: today, this week or this month')
+    .addStringOption((o) => o.setName('range').setDescription('How far ahead').setRequired(true)
+      .addChoices({ name: 'day', value: 'day' }, { name: 'week (next 7 days)', value: 'week' }, { name: 'month (next 30 days)', value: 'month' })),
+  new SlashCommandBuilder().setName('course').setDescription('Everything upcoming for one course')
+    .addStringOption((o) => o.setName('course').setDescription('e.g. cs235, 235, software design').setRequired(true).setAutocomplete(true)),
+  new SlashCommandBuilder().setName('scan').setDescription('Find assignments/exams in a saved resource and add the ones you pick')
+    .addStringOption((o) => o.setName('resource').setDescription('Start typing its name').setRequired(true).setAutocomplete(true)),
 ];
+
+// ---------- scan results: list + Add all / Pick / Skip ----------
+// shortcut: waiting lists live in memory, so buttons expire if the bot restarts; rerun /scan then
+const pending = new Map();
+const MAX_PICK = 100; // 4 select menus of 25 (Discord's limit per menu)
+
+const foundLine = (it, n) => `${n + 1}. ${tag(`${it.title} ${it.type}`)}${fmt(it.due)}: **${it.title}** (${it.course})`;
+const buttons = (key) => new ActionRowBuilder().addComponents(
+  new ButtonBuilder().setCustomId(`imp:all:${key}`).setLabel('Add all').setStyle(ButtonStyle.Success),
+  new ButtonBuilder().setCustomId(`imp:pick:${key}`).setLabel('Pick…').setStyle(ButtonStyle.Primary),
+  new ButtonBuilder().setCustomId(`imp:skip:${key}`).setLabel('Skip').setStyle(ButtonStyle.Secondary));
+const menus = (key, p) => [0, 25, 50, 75].filter((s) => s < Math.min(p.items.length, MAX_PICK) && !p.doneMenus.has(s)).map((s) => {
+  const slice = p.items.slice(s, s + 25);
+  return new ActionRowBuilder().addComponents(new StringSelectMenuBuilder()
+    .setCustomId(`imp:sel:${key}:${s}`).setPlaceholder(`Pick items ${s + 1}–${s + slice.length}`)
+    .setMinValues(1).setMaxValues(slice.length)
+    .addOptions(slice.map((it, n) => ({ label: `${s + n + 1}. ${it.title}`.slice(0, 100), description: `${it.course} · ${fmt(it.due)}`.slice(0, 100), value: String(s + n) }))));
+});
+
+// Scans a resource and posts what it found, with buttons. Errors are posted, not thrown (the resource is already saved).
+async function offerScan(i, resourceId) {
+  try {
+    const items = await scanResource(resourceId);
+    if (!items.length) return await i.followUp('🔍 No new upcoming assignments or exams in it (everything dated is already on your list).');
+    await postScan((p) => i.followUp(p), items);
+  } catch (err) {
+    console.error('Scan failed:', err);
+    await i.followUp(`⚠️ Couldn't scan it for assignments: ${err.message}`).catch(console.error);
+  }
+}
+
+// Posts the found list with Add all / Pick / Skip. send = followUp or channel.send. intro = text before the list.
+async function postScan(send, items, intro = '', ping) {
+  const key = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
+  pending.set(key, { items, doneMenus: new Set(), added: new Set() });
+  const parts = chunk(`${intro}🔍 **Found ${items.length} upcoming item${items.length === 1 ? '' : 's'} not on your list yet:**\n${items.map(foundLine).join('\n')}`);
+  for (const [n, content] of parts.entries()) {
+    await send({ content, allowedMentions: { parse: [], users: ping ? [ping] : [] }, components: n === parts.length - 1 ? [buttons(key)] : [] });
+  }
+}
+
+// Every morning: re-read the links saved in #coursework (e.g. the CSCI 235 schedule page).
+// Only when a page changed, scan it and ask about new dates there.
+let bot; // the logged-in Discord client, set in startDiscordBot
+export async function recheckResources() {
+  const ch = process.env.DISCORD_CHANNEL_SCHOOL;
+  if (!bot?.isReady() || !ch) return 'skipped (bot offline or no DISCORD_CHANNEL_SCHOOL)';
+  const rows = db.prepare("SELECT id, title FROM resources WHERE scope = 'school' AND source LIKE 'http%'").all();
+  let changed = 0;
+  for (const r of rows) {
+    if (!(await refreshResource(r.id))) continue;
+    changed++;
+    const items = await scanResource(r.id);
+    if (!items.length) continue;
+    const channel = await bot.channels.fetch(ch);
+    const me = process.env.DISCORD_USER_ID;
+    await postScan((p) => channel.send(p), items, `${me ? `<@${me}> ` : ''}🔄 **${r.title}** was updated.\n`, me);
+  }
+  return `${rows.length} links checked, ${changed} changed`;
+}
+
+async function onScanButton(i) {
+  const [, action, key, menu] = i.customId.split(':');
+  const p = pending.get(key);
+  if (!p) return i.update({ components: [] }).then(() => i.followUp('⌛ These buttons expired (bot restarted). Run `/scan` again.'));
+  if (action === 'skip') { pending.delete(key); await i.update({ components: [] }); return i.followUp('⏭️ Skipped, nothing added.'); }
+  if (action === 'pick') {
+    await i.update({ components: menus(key, p) });
+    if (p.items.length > MAX_PICK) await i.followUp(`Only the first ${MAX_PICK} can be picked here.`);
+    return;
+  }
+  const chosen = action === 'all' ? p.items.map((_, n) => n) : i.values.map(Number);
+  if (action === 'sel') p.doneMenus.add(+menu);
+  const added = chosen.filter((n) => !p.added.has(n)).map((n) => { p.added.add(n); addFound(p.items[n]); return p.items[n]; });
+  const left = action === 'all' ? [] : menus(key, p);
+  if (!left.length) pending.delete(key);
+  await i.update({ components: left });
+  return i.followUp({ content: `✅ Added ${added.length}:\n${added.map((it) => `• ${fmt(it.due)}: **${it.title}** (${it.course})`).join('\n')}`.slice(0, 2000), allowedMentions: { parse: [] } });
+}
+
+function itemCommand(name, description) {
+  return new SlashCommandBuilder().setName(name).setDescription(description)
+    .addStringOption((o) => o.setName('item').setDescription('Start typing its name').setRequired(true).setAutocomplete(true));
+}
+
+// /add assignment|quiz|exam|project|event|resource, each with its own fill-in boxes
+function addCommand() {
+  const cmd = new SlashCommandBuilder().setName('add').setDescription('Add a task, event or resource');
+  const when = (s, what) => s
+    .addStringOption((o) => o.setName('title').setDescription('Name').setRequired(true))
+    .addStringOption((o) => o.setName('date').setDescription('Day: 12/4, 12/4/2026 or 2026-12-04').setRequired(true))
+    .addStringOption((o) => o.setName('time').setDescription(`Time: 4pm, 4:30pm or 16:00 (default ${what})`));
+  for (const type of ['assignment', 'quiz', 'exam', 'project']) {
+    cmd.addSubcommand((s) => when(s.setName(type).setDescription(`Add a${type === 'assignment' || type === 'exam' ? 'n' : ''} ${type}`), '11:59 PM')
+      .addStringOption((o) => o.setName('course').setDescription('Course, e.g. GERMN 24100'))
+      .addStringOption((o) => o.setName('notes').setDescription('Details')));
+  }
+  cmd.addSubcommand((s) => when(s.setName('event').setDescription('Add to your calendar (hangouts, appointments, events)'), 'all day')
+    .addStringOption((o) => o.setName('location').setDescription('Where'))
+    .addStringOption((o) => o.setName('notes').setDescription('Details')));
+  cmd.addSubcommand((s) => s.setName('resource').setDescription('Give the bot a link or file to read (syllabus, flyer, doc)')
+    .addStringOption((o) => o.setName('link').setDescription('A web page or PDF link'))
+    .addAttachmentOption((o) => o.setName('file').setDescription('A PDF, image or text file'))
+    .addStringOption((o) => o.setName('title').setDescription('Name for it (default: file or page name)')));
+  return cmd;
+}
+
+// Which data a channel is about: #usg = WhatsApp, #coursework = school, anywhere else = both
+const scopeOf = (channelId) =>
+  channelId === process.env.DISCORD_CHANNEL_WHATSAPP ? 'whatsapp' : channelId === process.env.DISCORD_CHANNEL_SCHOOL ? 'school' : 'all';
 
 const ago = (ms) => `${Math.round((Date.now() - ms) / 1000)}s ago`;
 
@@ -66,6 +201,7 @@ export function startDiscordBot() {
   if (!process.env.DISCORD_BOT_TOKEN) return console.log('No DISCORD_BOT_TOKEN: slash commands off');
 
   const client = new Client({ intents: [GatewayIntentBits.Guilds] }); // no message-reading permission needed
+  bot = client;
   let ownerId;
 
   client.once(Events.ClientReady, async () => {
@@ -106,6 +242,24 @@ export function startDiscordBot() {
   client.on(Events.GuildCreate, (guild) => guild.commands.set(COMMANDS).catch(console.error));
 
   client.on(Events.InteractionCreate, async (i) => {
+    if (i.isButton() || i.isStringSelectMenu()) {
+      if (i.user.id !== ownerId) return i.reply({ content: '⛔ Not allowed.', flags: MessageFlags.Ephemeral }).catch(console.error);
+      if (i.customId.startsWith('imp:')) return onScanButton(i).catch(console.error);
+      return;
+    }
+    if (i.isAutocomplete()) { // item list for /edit, /delete, /finished; resource list for /scan
+      if (i.user.id !== ownerId) return i.respond([]).catch(console.error);
+      if (i.commandName === 'course') {
+        return i.respond(findCourses(i.options.getFocused()).slice(0, 25)
+          .map((c) => ({ name: `${c.code}${c.name ? `: ${c.name}` : ''}`.slice(0, 100), value: c.code }))).catch(console.error);
+      }
+      if (i.commandName === 'scan') {
+        const rows = db.prepare('SELECT id, title FROM resources WHERE title LIKE ? ORDER BY id DESC LIMIT 25').all(`%${i.options.getFocused()}%`);
+        return i.respond(rows.map((r) => ({ name: `📎 ${r.title}`.slice(0, 100), value: String(r.id) }))).catch(console.error);
+      }
+      const opts = i.commandName === 'finished' ? { events: false } : { undoneOnly: i.commandName !== 'delete' };
+      return i.respond(findItems(i.options.getFocused(), opts)).catch(console.error);
+    }
     if (!i.isChatInputCommand()) return;
     if (i.user.id !== ownerId) {
       return i.reply({ content: '⛔ Not allowed.', flags: MessageFlags.Ephemeral });
@@ -117,13 +271,57 @@ export function startDiscordBot() {
       if (i.commandName === 'connect') return await connectFlow(i, { force: i.options.getBoolean('fresh') ?? false });
 
       if (i.commandName === 'ask') {
-        const env = process.env;
-        const scope = i.channelId === env.DISCORD_CHANNEL_WHATSAPP ? 'whatsapp' : i.channelId === env.DISCORD_CHANNEL_SCHOOL ? 'school' : 'all';
         const q = i.options.getString('question');
-        const [first, ...rest] = chunk(`❓ **${q}**\n${await ask(q, scope)}`);
+        const [first, ...rest] = chunk(`❓ **${q}**\n${await ask(q, scopeOf(i.channelId), i.channelId)}`);
         await i.editReply({ content: first, allowedMentions: { parse: [] } });
         for (const part of rest) await i.followUp({ content: part, allowedMentions: { parse: [] } });
         return;
+      }
+
+      if (i.commandName === 'add') {
+        const type = i.options.getSubcommand();
+        const opt = Object.fromEntries(i.options.data[0].options.map((o) => [o.name, o.value]));
+        if (type === 'resource') {
+          const file = i.options.getAttachment('file');
+          if (!file && !opt.link) return await i.editReply('⚠️ Give a `link` or a `file`.');
+          const scope = scopeOf(i.channelId);
+          const { id, reply } = await addResource({ url: file?.url ?? opt.link, name: file?.name, title: opt.title, scope });
+          await i.editReply({ content: reply, allowedMentions: { parse: [] } });
+          if (scope === 'school') await offerScan(i, id); // coursework: look for dates to add
+          return;
+        }
+        if (type === 'event') {
+          const text = addEvent(opt);
+          const cal = process.env.DISCORD_CHANNEL_CALENDAR; // future #calendar channel
+          if (cal && cal !== i.channelId) await notify(text, 'calendar');
+          return await i.editReply({ content: text, allowedMentions: { parse: [] } });
+        }
+        return await i.editReply({ content: addTask(type, opt), allowedMentions: { parse: [] } });
+      }
+
+      if (i.commandName === 'course') {
+        const [first, ...rest] = chunk(courseText(i.options.getString('course')));
+        await i.editReply({ content: first, allowedMentions: { parse: [] } });
+        for (const part of rest) await i.followUp({ content: part, allowedMentions: { parse: [] } });
+        return;
+      }
+
+      if (i.commandName === 'calendar') {
+        const [first, ...rest] = chunk(calendarText(i.options.getString('range')));
+        await i.editReply({ content: first, allowedMentions: { parse: [] } });
+        for (const part of rest) await i.followUp({ content: part, allowedMentions: { parse: [] } });
+        return;
+      }
+
+      if (i.commandName === 'scan') {
+        await i.editReply('🔍 Scanning for assignments and exams…');
+        return await offerScan(i, Number(i.options.getString('resource')));
+      }
+
+      if (['edit', 'delete', 'finished'].includes(i.commandName)) {
+        const opt = Object.fromEntries(i.options.data.map((o) => [o.name, o.value]));
+        const reply = i.commandName === 'edit' ? editItem(opt.item, opt) : i.commandName === 'delete' ? deleteItem(opt.item) : finishItem(opt.item);
+        return await i.editReply({ content: reply, allowedMentions: { parse: [] } });
       }
 
       if (i.commandName === 'summary') {

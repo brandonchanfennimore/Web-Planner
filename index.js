@@ -2,7 +2,7 @@
 import { checkBrightspace, morningDigest } from './brightspace.js';
 import { connectWhatsApp, stopWhatsApp, runDigest } from './whatsapp.js';
 import { notify } from './notify.js';
-import { startDiscordBot } from './discordbot.js';
+import { recheckResources, startDiscordBot } from './discordbot.js';
 
 // WhatsApp's library sometimes throws stray background errors (e.g. "Execution context was
 // destroyed" when a logout reloads the page). Log them instead of crashing the whole bot.
@@ -53,6 +53,7 @@ setInterval(() => {
   if (!DIGEST_AT_HOURS.includes(now.getHours()) || now.getMinutes() >= 5 || digestSlot === slot) return;
   digestSlot = slot;
   digest();
+  if (now.getHours() === 8) safely('Link recheck', recheckResources); // e.g. CSCI 235 schedule page
 }, 60 * 1000);
 
 // On Ctrl+C / pm2 stop: close WhatsApp's Chrome properly so the login is saved intact,

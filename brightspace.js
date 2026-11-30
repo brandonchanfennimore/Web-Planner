@@ -82,19 +82,47 @@ export function tag(title) {
 }
 
 // Due today + next 2 weeks, as Discord text. Also used by the USG morning brief.
-export function dueText(now = new Date()) {
+// usg: only tasks you /add with course USG (for the #usg brief); otherwise everything but those.
+export function dueText(now = new Date(), { usg = false } = {}) {
   const midnight = new Date(now).setHours(0, 0, 0, 0); // local midnight (TZ from .env)
   const day = 24 * 60 * 60 * 1000;
   const iso = (ms) => new Date(ms).toISOString();
   const between = db.prepare(`
-    SELECT title, course, due FROM assignments
+    SELECT title, kind, course, due FROM assignments
     WHERE due >= ? AND due < ? AND done = 0 AND (kind IS NULL OR kind != 'Available')
+      AND (upper(coalesce(course, '')) = 'USG') = ?
     ORDER BY due LIMIT 25`);
-  const line = (a) => `• ${tag(a.title)}${fmt(a.due)}: **${a.title}** (${a.course})`;
-  const today = between.all(iso(midnight), iso(midnight + day));
-  const later = between.all(iso(midnight + day), iso(midnight + 15 * day));
+  const line = (a) => `• ${tag(`${a.title} ${a.kind ?? ''}`)}${fmt(a.due)}: **${a.title}** (${a.course})`;
+  const today = between.all(iso(midnight), iso(midnight + day), usg ? 1 : 0);
+  const later = between.all(iso(midnight + day), iso(midnight + 15 * day), usg ? 1 : 0);
   return `**Due today**\n${today.map(line).join('\n') || 'Nothing due today 🎉'}\n\n` +
     `**Next 2 weeks**\n${later.map(line).join('\n') || 'Nothing scheduled.'}`;
+}
+
+// /calendar: every unfinished task due today / in the next 7 days / next 30 days, grouped by day.
+export function calendarText(range = 'week', now = new Date()) {
+  const days = { day: 1, week: 7, month: 30 }[range];
+  const start = new Date(now).setHours(0, 0, 0, 0); // local midnight (TZ from .env)
+  const end = start + days * 24 * 60 * 60 * 1000;
+  const rows = db.prepare(`
+    SELECT title, kind, course, due FROM assignments
+    WHERE due >= ? AND due < ? AND done = 0 AND (kind IS NULL OR kind != 'Available')
+    ORDER BY due`).all(new Date(start).toISOString(), new Date(end).toISOString());
+
+  const dayName = (iso) => new Date(iso).toLocaleDateString('en-US', { timeZone: process.env.TZ || 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' });
+  const header = `🗓️ **${{ day: 'Today', week: 'Next 7 days', month: 'Next 30 days' }[range]}** ` +
+    `(${dayName(new Date(start).toISOString())}${days > 1 ? ` – ${dayName(new Date(end - 1).toISOString())}` : ''})`;
+  return header + '\n' + (groupByDay(rows) || 'Nothing due 🎉');
+}
+
+// Tasks grouped under day headings (rows need title, kind, course, due). Used by /calendar and /course.
+export function groupByDay(rows) {
+  const opt = { timeZone: process.env.TZ || 'America/New_York' };
+  const dayName = (iso) => new Date(iso).toLocaleDateString('en-US', { ...opt, weekday: 'short', month: 'short', day: 'numeric' });
+  const time = (iso) => new Date(iso).toLocaleTimeString('en-US', { ...opt, hour: 'numeric', minute: '2-digit' });
+  return [...Map.groupBy(rows, (a) => dayName(a.due))]
+    .map(([d, list]) => `\n**${d}**\n` + list.map((a) => `• ${time(a.due)} ${tag(`${a.title} ${a.kind ?? ''}`)}**${a.title}** (${a.course})`).join('\n'))
+    .join('\n');
 }
 
 // 8 AM digest to #coursework: everything due today, then the next 2 weeks.

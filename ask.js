@@ -1,12 +1,17 @@
-// /ask: answers a question from the saved WhatsApp messages and/or Brightspace assignments.
+// /ask: answers a question from the saved WhatsApp messages and/or Brightspace assignments,
+// plus your /add events and the resources added in that channel.
 // scope 'whatsapp' = #usg, 'school' = #coursework, anything else = both.
 import Anthropic from '@anthropic-ai/sdk';
 import { readFileSync } from 'node:fs';
 import { db } from './db.js';
 import { fmt } from './brightspace.js';
+import { notify } from './notify.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 const iso = (ms) => new Date(ms).toISOString();
+// shortcut: /ask sends everything; past ~50k tokens, switch to keyword search (send only matching messages/resource chunks)
+const WARN_CHARS = 200_000;
+let warned = false;
 
 function whatsappContext() {
   // shortcut: last 14 days only, so the prompt stays small; widen if older questions matter
@@ -23,17 +28,37 @@ function whatsappContext() {
 
 function schoolContext() {
   const rows = db.prepare(`
-    SELECT title, kind, course, due, description, done FROM assignments
+    SELECT title, kind, course, due, description, done, hash FROM assignments
     WHERE due >= ? AND due < ? ORDER BY due`).all(iso(Date.now() - 30 * DAY), iso(Date.now() + 120 * DAY));
   return '# Brightspace calendar (30 days back to 120 days ahead)\n' + rows.map((a) =>
-    `- ${fmt(a.due)} [${a.kind ?? 'Due'}] ${a.course}: ${a.title}${a.done ? ' (marked done)' : ''}` +
+    `- ${fmt(a.due)} [${a.kind ?? 'Due'}] ${a.course}: ${a.title}${a.done ? ' (marked done)' : ''}${a.hash === 'manual' ? ' (added by me)' : ''}` +
     (a.description ? `\n  ${a.description.replace(/\s+/g, ' ').slice(0, 800)}` : '')).join('\n');
 }
 
-export async function ask(question, scope) {
+function eventsContext() {
+  const rows = db.prepare('SELECT * FROM events WHERE start >= ? ORDER BY start').all(iso(Date.now() - 30 * DAY));
+  return '# My calendar (from /add event)\n' + (rows.map((e) =>
+    `- ${fmt(e.start)}: ${e.title}${e.location ? ` @ ${e.location}` : ''}${e.notes ? ` (${e.notes})` : ''}`).join('\n') || 'Nothing.');
+}
+
+// Resources added in this channel, plus ones added in general channels (which count everywhere).
+// A general channel sees all of them, like it sees both WhatsApp and school.
+function resourcesContext(scope) {
+  const rows = scope === 'all'
+    ? db.prepare('SELECT title, source, text FROM resources ORDER BY id').all()
+    : db.prepare("SELECT title, source, text FROM resources WHERE scope IN (?, 'all') ORDER BY id").all(scope);
+  return rows.map((r) => `# Resource: ${r.title} (${r.source})\n${r.text}`).join('\n\n');
+}
+
+const FOLLOWUPS = 3; // previous Q&As in the same channel, from the last hour
+
+export async function ask(question, scope, channel = 'cli') {
   const parts = [];
   if (scope !== 'school') parts.push(whatsappContext());
   if (scope !== 'whatsapp') parts.push(schoolContext());
+  parts.push(eventsContext());
+  const resources = resourcesContext(scope);
+  if (resources) parts.push(resources);
 
   const system =
     readFileSync(new URL('./about-me.md', import.meta.url), 'utf8') +
@@ -41,15 +66,27 @@ export async function ask(question, scope) {
     `\n\nAnswer my question using only the data below. Messages from "Me" are mine.` +
     ` Say who said it and when (e.g. "Sunisha said at 2:10 PM the event is at 4 PM").` +
     ` If the data doesn't answer it, say so plainly. Never invent details. Keep it short.` +
+    ` Earlier questions in this chat are only there so follow-ups make sense; if the data below disagrees with an earlier answer, the data wins.` +
     `\n\n${parts.join('\n\n')}`;
+
+  if (system.length > WARN_CHARS && !warned) {
+    warned = true; // once per bot run
+    notify(`⚠️ /ask now sends ~${Math.round(system.length / 4000)}k tokens per question. Time to add keyword search (ask Claude Code: "build option 1").`, 'troubleshoot').catch(console.error);
+  }
+
+  const history = db.prepare('SELECT question, answer FROM asks WHERE channel = ? AND created_at >= ? ORDER BY id DESC LIMIT ?')
+    .all(channel, iso(Date.now() - 60 * 60 * 1000), FOLLOWUPS).reverse();
 
   const res = await new Anthropic().messages.create({
     model: 'claude-sonnet-5-5',
     max_tokens: 1500,
     system,
-    messages: [{ role: 'user', content: question }],
+    messages: [...history.flatMap((h) => [{ role: 'user', content: h.question }, { role: 'assistant', content: h.answer }]),
+      { role: 'user', content: question }],
   });
-  return res.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim() || 'No answer.';
+  const answer = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim() || 'No answer.';
+  db.prepare('INSERT INTO asks (channel, question, answer) VALUES (?, ?, ?)').run(channel, question, answer);
+  return answer;
 }
 
 // Test: node --env-file=.env ask.js "when is the next assignment due?" [whatsapp|school]

@@ -316,11 +316,16 @@ function digestsSameDay(firstTs) {
 }
 
 // Scheduled digest: only messages not yet summarized, then marks them done.
-// The 8 AM one is the morning brief: overnight messages plus tasks due, sent even if no messages.
+// The 8 AM one is the morning brief: overnight messages plus USG tasks (/add with course USG), sent even if no messages.
 export async function runDigest(now = new Date()) {
   const morning = now.getHours() === 8;
   const rows = db.prepare('SELECT rowid, * FROM wa_messages WHERE digested = 0 ORDER BY ts').all();
-  if (!rows.length && !morning) return 0; // nothing new: skip the API call
+  if (!rows.length && !morning) { // nothing new: skip the API call, just say so
+    const last = db.prepare("SELECT created_at FROM alerts WHERE source = 'whatsapp' AND kind IN ('digest', 'brief', 'quiet') ORDER BY id DESC LIMIT 1").get();
+    const at = last ? new Date(last.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : null;
+    await alert('whatsapp', 'quiet', `💬 No new USG messages${at ? ` since ${at}` : ''}.`);
+    return 0;
+  }
 
   let body = 'No new messages.';
   let forMe = false;
@@ -335,7 +340,7 @@ export async function runDigest(now = new Date()) {
   }
   const since = rows.length ? ` (${rows.length} messages since ${fmt(rows[0].ts)})` : '';
   const text = morning
-    ? `☀️ **Morning brief, ${now.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}**${since}\n\n${body}\n\n📚 **Tasks**\n${dueText(now)}`
+    ? `☀️ **Morning brief, ${now.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}**${since}\n\n${body}\n\n📌 **USG tasks**\n${dueText(now, { usg: true })}`
     : `💬 **WhatsApp digest**${since}\n\n${body}`;
   await alert('whatsapp', morning ? 'brief' : 'digest', text, forMe); // ping only if something is for you
   return rows.length;
