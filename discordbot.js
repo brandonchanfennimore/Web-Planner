@@ -7,9 +7,14 @@
 // /scan <resource>  -> find dated assignments/exams in a saved resource, add the ones you approve
 // /calendar <day|week|month> -> everything due today / next 7 days / next 30 days
 // /course <course>  -> everything upcoming for one course (cs235, 235, "software design")
+// /update           -> git pull the newest code from GitHub, then restart
 // Only the app owner (you) may use them.
 import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, Client, StringSelectMenuBuilder, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder } from 'discord.js';
 import QRCode from 'qrcode';
+import { execFile } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
 import { summarizeSince, wa, connectWhatsApp } from './whatsapp.js';
 import { chunk, notify } from './notify.js';
 import { ask } from './ask.js';
@@ -49,9 +54,43 @@ const COMMANDS = [
       .addChoices({ name: 'day', value: 'day' }, { name: 'week (next 7 days)', value: 'week' }, { name: 'month (next 30 days)', value: 'month' })),
   new SlashCommandBuilder().setName('course').setDescription('Everything upcoming for one course')
     .addStringOption((o) => o.setName('course').setDescription('e.g. cs235, 235, software design').setRequired(true).setAutocomplete(true)),
+  new SlashCommandBuilder().setName('update').setDescription('Pull the newest code from GitHub and restart'),
   new SlashCommandBuilder().setName('scan').setDescription('Find assignments/exams in a saved resource and add the ones you pick')
     .addStringOption((o) => o.setName('resource').setDescription('Start typing its name').setRequired(true).setAutocomplete(true)),
 ];
+
+// ---------- /update ----------
+const DIR = new URL('.', import.meta.url).pathname;
+const PENDING = join(DIR, '.update-pending');
+const sh = (cmd, args) => promisify(execFile)(cmd, args, { cwd: DIR, timeout: 5 * 60 * 1000 }).then((r) => r.stdout.trim());
+
+// Pull, install packages if they changed, syntax-check, then restart (systemd starts it again: Restart=always).
+// A syntax error rolls the code back instead, so a bad push can't knock the bot offline.
+async function update(i) {
+  const before = await sh('git', ['rev-parse', '--short', 'HEAD']);
+  await sh('git', ['pull', '--ff-only']);
+  const after = await sh('git', ['rev-parse', '--short', 'HEAD']);
+  if (before === after) return i.editReply(`✅ Already on the newest code (\`${after}\`). Nothing to do.`);
+
+  const files = (await sh('git', ['diff', '--name-only', before, after])).split('\n');
+  if (files.some((f) => f === 'package.json' || f === 'package-lock.json')) {
+    await i.editReply(`⬇️ Pulled \`${before}\` → \`${after}\`. Installing packages…`);
+    await sh(join(dirname(process.execPath), 'npm'), ['ci']);
+  }
+  for (const f of readdirSync(DIR).filter((f) => f.endsWith('.js'))) {
+    try {
+      await sh(process.execPath, ['--check', f]);
+    } catch (err) {
+      await sh('git', ['reset', '--keep', before]); // back to the code that's running now
+      return i.editReply(`⚠️ \`${f}\` has a syntax error, so I rolled back to \`${before}\` and kept running.\n\`\`\`${String(err.stderr).slice(0, 1500)}\`\`\``);
+    }
+  }
+
+  const log = await sh('git', ['log', '--oneline', `${before}..${after}`]);
+  writeFileSync(PENDING, i.channelId);
+  await i.editReply(`⬆️ Updated \`${before}\` → \`${after}\`:\n\`\`\`${log.slice(0, 1500)}\`\`\`Restarting… back in ~20s.`);
+  process.kill(process.pid, 'SIGTERM'); // the shutdown handler closes WhatsApp cleanly first
+}
 
 // ---------- scan results: list + Add all / Pick / Skip ----------
 // shortcut: waiting lists live in memory, so buttons expire if the bot restarts; rerun /scan then
@@ -211,6 +250,12 @@ export function startDiscordBot() {
     for (const guild of client.guilds.cache.values()) await guild.commands.set(COMMANDS);
     console.log(`Discord bot online as ${client.user.tag}`);
     showStatus(wa.status);
+    if (existsSync(PENDING)) { // came back from /update: say so where it was asked
+      const ch = readFileSync(PENDING, 'utf8');
+      rmSync(PENDING);
+      const head = await sh('git', ['log', '-1', '--format=%h %s']).catch(() => '?');
+      await (await client.channels.fetch(ch)).send(`✅ Back online on \`${head}\`.`).catch(console.error);
+    }
   });
 
   // Status channel (a voice channel, so the name can have emoji/caps) shows WhatsApp's state.
@@ -298,6 +343,8 @@ export function startDiscordBot() {
         }
         return await i.editReply({ content: addTask(type, opt), allowedMentions: { parse: [] } });
       }
+
+      if (i.commandName === 'update') return await update(i);
 
       if (i.commandName === 'course') {
         const [first, ...rest] = chunk(courseText(i.options.getString('course')));

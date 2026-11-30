@@ -11,3 +11,6 @@ data.db*
 .wwebjs_auth/
 .wwebjs_cache/
 qr.png
+
+# /update: which channel to report "back online" in after a restart
+.update-pending
