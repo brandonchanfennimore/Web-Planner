@@ -88,6 +88,12 @@ db.exec(`
   );
 
   -- Extra alert words (e.g. event names). Your future spreadsheet bot inserts here.
+  -- Bot settings, e.g. ('visualize', 'on') from /visualize
+  CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+  );
+
   CREATE TABLE IF NOT EXISTS keywords (
     word     TEXT PRIMARY KEY COLLATE NOCASE,
     source   TEXT,                  -- e.g. 'spreadsheet'

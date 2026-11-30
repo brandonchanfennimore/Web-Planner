@@ -120,7 +120,41 @@ export function calendarText(range = 'week', scope = 'all', now = new Date()) {
   const dayName = (iso) => new Date(iso).toLocaleDateString('en-US', { timeZone: process.env.TZ || 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' });
   const header = `🗓️ **${{ day: 'Today', week: 'Next 7 days', month: 'Next 30 days' }[range]}${{ school: ', coursework', whatsapp: ', USG' }[scope] ?? ''}** ` +
     `(${dayName(new Date(start).toISOString())}${days > 1 ? ` – ${dayName(new Date(end - 1).toISOString())}` : ''})`;
-  return header + '\n' + (groupByDay(rows) || 'Nothing due 🎉');
+  const grid = days > 1 && setting('visualize') === 'on' ? gridText(rows, start, end) + '\n' : '';
+  return header + '\n' + grid + (groupByDay(rows) || 'Nothing due 🎉');
+}
+
+// /visualize on|off, stored so it survives restarts
+export const setting = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value;
+export const setSetting = (key, value) =>
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+
+// Month-style grid (Mon–Sun) in a code block, one mark per day: the most important thing due.
+// Days outside [start, end) are blank (start is always today, so the first filled day = today).
+const MARKS = [['📝', '▲'], ['🛠️', '●'], ['❓', '?']]; // exam, project, quiz (from tag())
+const LEGEND = '• assignment  ▲ exam  ● project  ? quiz  ◆ event';
+export function gridText(rows, start, end) {
+  const rank = (a) => (a.event ? 1 : (MARKS.findIndex(([e]) => tag(`${a.title} ${a.kind ?? ''}`).startsWith(e)) + 1) * 2 || 0);
+  const mark = {}; // dateString -> best marker
+  for (const a of rows) {
+    const k = new Date(a.due).toDateString();
+    const r = rank(a);
+    const m = a.event ? '◆' : r ? MARKS[r / 2 - 1][1] : '•';
+    if (!(k in mark) || r > mark[k].r) mark[k] = { r, m };
+  }
+  const d = new Date(start);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); // back to Monday
+  const label = (ms) => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  let out = `${label(start)} – ${label(end - 1)}\n Mo  Tu  We  Th  Fr  Sa  Su\n`;
+  while (d.getTime() < end) {
+    for (let i = 0; i < 7; i++, d.setDate(d.getDate() + 1)) {
+      const inRange = d.getTime() >= start && d.getTime() < end;
+      const n = String(d.getDate()).padStart(2);
+      out += (inRange ? n + (mark[d.toDateString()]?.m ?? ' ') : '   ') + ' ';
+    }
+    out = out.trimEnd() + '\n';
+  }
+  return '```\n' + out + LEGEND + '\n```';
 }
 
 // Tasks grouped under day headings (rows need title, kind, course, due; events: event, title, location, due).

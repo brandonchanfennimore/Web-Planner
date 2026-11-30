@@ -9,6 +9,7 @@
 // /course <course>  -> everything upcoming for one course (cs235, 235, "software design")
 // /courses list|add|edit|remove -> manage your course list
 // /update           -> git pull the newest code from GitHub, then restart
+// /visualize [on|off] -> show a month grid above /calendar week|month (no option = flip)
 // /help             -> lists all of these
 // Only the app owner (you) may use them.
 import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, Client, StringSelectMenuBuilder, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder } from 'discord.js';
@@ -22,7 +23,7 @@ import { chunk, notify } from './notify.js';
 import { ask } from './ask.js';
 import { addCourse, addEvent, addFound, addResource, addTask, courseText, coursesListText, editCourse, removeCourse, refreshResource, abandonItem, deleteItem, editItem, findCourses, findItems, finishItem, scanResource } from './add.js';
 import { db } from './db.js';
-import { calendarText, fmt, tag } from './brightspace.js';
+import { calendarText, fmt, setSetting, setting, tag } from './brightspace.js';
 
 const QR_WAIT_MIN = 3; // give up showing QR codes after this long
 
@@ -71,6 +72,9 @@ const COMMANDS = [
     .addSubcommand((s) => s.setName('remove').setDescription('Remove a course (its tasks stay)')
       .addStringOption((o) => o.setName('course').setDescription('Start typing it').setRequired(true).setAutocomplete(true))),
   new SlashCommandBuilder().setName('update').setDescription('Pull the newest code from GitHub and restart'),
+  new SlashCommandBuilder().setName('visualize').setDescription('Show a calendar grid in /calendar week and month')
+    .addStringOption((o) => o.setName('state').setDescription('on or off (leave empty to flip)')
+      .addChoices({ name: 'on', value: 'on' }, { name: 'off', value: 'off' })),
   new SlashCommandBuilder().setName('help').setDescription('List all commands'),
   new SlashCommandBuilder().setName('scan').setDescription('Find assignments/exams in a saved resource and add the ones you pick')
     .addStringOption((o) => o.setName('resource').setDescription('Start typing its name').setRequired(true).setAutocomplete(true)),
@@ -392,6 +396,14 @@ export function startDiscordBot() {
         await i.editReply({ content: first, allowedMentions: { parse: [] } });
         for (const part of rest) await i.followUp({ content: part, allowedMentions: { parse: [] } });
         return;
+      }
+
+      if (i.commandName === 'visualize') {
+        const state = i.options.getString('state') ?? (setting('visualize') === 'on' ? 'off' : 'on');
+        setSetting('visualize', state);
+        return await i.editReply(state === 'on'
+          ? '🗓️ Calendar grid **on**. `/calendar week` and `/calendar month` now show it.'
+          : '🗓️ Calendar grid **off**. `/calendar` shows the plain list.');
       }
 
       if (i.commandName === 'calendar') {
