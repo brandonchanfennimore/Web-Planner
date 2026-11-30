@@ -32,7 +32,7 @@ function schoolContext() {
     SELECT title, kind, course, due, description, done, hash FROM assignments
     WHERE due >= ? AND due < ? ORDER BY due`).all(iso(Date.now() - 30 * DAY), iso(Date.now() + 120 * DAY));
   return '# Brightspace calendar (30 days back to 120 days ahead)\n' + rows.map((a) =>
-    `- ${fmt(a.due)} [${a.kind ?? 'Due'}] ${a.course}: ${a.title}${a.done ? ' (marked done)' : ''}${a.hash === 'manual' ? ' (added by me)' : ''}` +
+    `- ${fmt(a.due)} [${a.kind ?? 'Due'}] ${a.course}: ${a.title}${a.done === 2 ? ' (abandoned)' : a.done ? ' (marked done)' : ''}${a.hash === 'manual' ? ' (added by me)' : ''}` +
     (a.description ? `\n  ${a.description.replace(/\s+/g, ' ').slice(0, 800)}` : '')).join('\n');
 }
 

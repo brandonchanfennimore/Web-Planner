@@ -84,6 +84,14 @@ export function finishItem(ref) {
   return `✅ Finished **${row.title}**. It's off your lists.`;
 }
 
+// done = 2: abandoned. Hidden from lists like finished (they all check done = 0), but /ask knows the difference.
+export function abandonItem(ref) {
+  const { isTask, id, row } = getItem(ref);
+  if (!isTask) throw new Error('Only tasks can be abandoned. Use `/delete` for events.');
+  db.prepare('UPDATE assignments SET done = 2 WHERE uid = ?').run(id);
+  return `🪦 Abandoned **${row.title}**. It's off your lists.`;
+}
+
 export function deleteItem(ref) {
   const { isTask, id, row } = getItem(ref);
   if (isTask && row.hash !== 'manual') {
@@ -326,8 +334,10 @@ if (import.meta.main) {
   editItem(ref, { time: '5:30pm' });
   assert.equal(localTime(getItem(ref).row.due), '17:30');
   assert.equal(localDate(getItem(ref).row.due).slice(0, 5), '12/20');
-  finishItem(ref);
+  abandonItem(ref);
+  assert.equal(getItem(ref).row.done, 2);
   assert.equal(findItems('zzTest', { events: false }).length, 0);
+  finishItem(ref);
   deleteItem(ref);
   assert.throws(() => getItem(ref));
   addEvent({ title: 'zzTest event', date: '12/21', time: '1pm' });

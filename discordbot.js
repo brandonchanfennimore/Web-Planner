@@ -3,7 +3,7 @@
 // /connect [fresh]  -> relink WhatsApp: shows the QR code right in the chat
 // /ask <question>   -> answers from WhatsApp (#usg), Brightspace (#coursework), or both elsewhere
 // /add <type> ...    -> your own assignment/quiz/exam/project, calendar event, or resource (link/file)
-// /edit, /delete, /finished <item> -> change a task or event (item list autocompletes)
+// /edit, /delete, /finished, /abandon <item> -> change a task or event (item list autocompletes)
 // /scan <resource>  -> find dated assignments/exams in a saved resource, add the ones you approve
 // /calendar <day|week|month> -> everything due today / next 7 days / next 30 days
 // /course <course>  -> everything upcoming for one course (cs235, 235, "software design")
@@ -20,7 +20,7 @@ import { promisify } from 'node:util';
 import { summarizeSince, wa, connectWhatsApp } from './whatsapp.js';
 import { chunk, notify } from './notify.js';
 import { ask } from './ask.js';
-import { addCourse, addEvent, addFound, addResource, addTask, courseText, coursesListText, editCourse, removeCourse, refreshResource, deleteItem, editItem, findCourses, findItems, finishItem, scanResource } from './add.js';
+import { addCourse, addEvent, addFound, addResource, addTask, courseText, coursesListText, editCourse, removeCourse, refreshResource, abandonItem, deleteItem, editItem, findCourses, findItems, finishItem, scanResource } from './add.js';
 import { db } from './db.js';
 import { calendarText, fmt, tag } from './brightspace.js';
 
@@ -51,6 +51,7 @@ const COMMANDS = [
     .addStringOption((o) => o.setName('notes').setDescription('New details')),
   itemCommand('delete', 'Delete a task or event you added'),
   itemCommand('finished', 'Mark a task done (hides it from lists)'),
+  itemCommand('abandon', "Drop a task you won't do (hides it from lists)"),
   new SlashCommandBuilder().setName('calendar').setDescription('Everything due: today, this week or this month')
     .addStringOption((o) => o.setName('range').setDescription('How far ahead').setRequired(true)
       .addChoices({ name: 'day', value: 'day' }, { name: 'week (next 7 days)', value: 'week' }, { name: 'month (next 30 days)', value: 'month' })),
@@ -329,7 +330,7 @@ export function startDiscordBot() {
         const rows = db.prepare('SELECT id, title FROM resources WHERE title LIKE ? ORDER BY id DESC LIMIT 25').all(`%${i.options.getFocused()}%`);
         return i.respond(rows.map((r) => ({ name: `📎 ${r.title}`.slice(0, 100), value: String(r.id) }))).catch(console.error);
       }
-      const opts = i.commandName === 'finished' ? { events: false } : { undoneOnly: i.commandName !== 'delete' };
+      const opts = ['finished', 'abandon'].includes(i.commandName) ? { events: false } : { undoneOnly: i.commandName !== 'delete' };
       return i.respond(findItems(i.options.getFocused(), opts)).catch(console.error);
     }
     if (!i.isChatInputCommand()) return;
@@ -405,9 +406,9 @@ export function startDiscordBot() {
         return await offerScan(i, Number(i.options.getString('resource')));
       }
 
-      if (['edit', 'delete', 'finished'].includes(i.commandName)) {
+      if (['edit', 'delete', 'finished', 'abandon'].includes(i.commandName)) {
         const opt = Object.fromEntries(i.options.data.map((o) => [o.name, o.value]));
-        const reply = i.commandName === 'edit' ? editItem(opt.item, opt) : i.commandName === 'delete' ? deleteItem(opt.item) : finishItem(opt.item);
+        const reply = { edit: () => editItem(opt.item, opt), delete: () => deleteItem(opt.item), finished: () => finishItem(opt.item), abandon: () => abandonItem(opt.item) }[i.commandName]();
         return await i.editReply({ content: reply, allowedMentions: { parse: [] } });
       }
 
