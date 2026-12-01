@@ -391,12 +391,13 @@ export async function classChatDigest() {
 }
 
 // On-demand recap of the last N hours (npm run summary). Doesn't affect the scheduled digest.
-// school = the coursework chats instead of the USG ones.
-export async function summarizeSince(hours = 24, school = false) {
+// scope: 'whatsapp' = USG chats, 'school' = coursework chats, 'all' = every watched chat in one recap.
+export async function summarizeSince(hours = 24, scope = 'whatsapp') {
   const since = new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
-  const rows = db.prepare(`SELECT * FROM wa_messages WHERE ts >= ? AND chat ${school ? '' : 'NOT '}IN (SELECT value FROM json_each(?)) ORDER BY ts`).all(since, schoolChats());
+  const which = { whatsapp: 'AND chat NOT IN (SELECT value FROM json_each(?))', school: 'AND chat IN (SELECT value FROM json_each(?))' }[scope] ?? '';
+  const rows = db.prepare(`SELECT * FROM wa_messages WHERE ts >= ? ${which} ORDER BY ts`).all(since, ...(which ? [schoolChats()] : []));
 
-  let text = `📋 **${school ? 'Class chat' : 'USG'} recap, last ${hours}h**`;
+  let text = `📋 **${{ whatsapp: 'USG', school: 'Class chat' }[scope] ?? 'All chats'} recap, last ${hours}h**`;
   if (rows.length) {
     const { for_you, summary } = await summarize(rows, `Messages from the past ${hours} hours`);
     text += ` (${rows.length} messages)\n\n**For you**\n${forYouText(for_you)}\n\n**Everything else**\n${summary}`;

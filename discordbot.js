@@ -1,5 +1,5 @@
 // Discord bot for slash commands. (Alerts still go through the webhook in notify.js.)
-// /summary [hours]  -> AI recap of the USG WhatsApp chats (class chats when run in #coursework)
+// /summary [hours]  -> AI recap: #usg = USG chats, #coursework = class chats, anywhere else = all chats in one
 // /connect [fresh]  -> relink WhatsApp: shows the QR code right in the chat
 // /ask <question>   -> answers from WhatsApp (#usg), Brightspace (#coursework), or both elsewhere
 // /add <type> ...    -> your own assignment/quiz/exam/project, calendar event, or resource (link/file)
@@ -33,7 +33,7 @@ const QR_WAIT_MIN = 3; // give up showing QR codes after this long
 const COMMANDS = [
   new SlashCommandBuilder()
     .setName('summary')
-    .setDescription('WhatsApp recap: USG chats, or class chats when run in #coursework')
+    .setDescription('WhatsApp recap: USG chats in #usg, class chats in #coursework, all chats anywhere else')
     .addIntegerOption((o) =>
       o.setName('hours').setDescription('How far back (default 24)').setMinValue(1).setMaxValue(168)),
   new SlashCommandBuilder()
@@ -483,13 +483,8 @@ export function startDiscordBot() {
 
       if (i.commandName === 'summary') {
         if (wa.status !== 'ready') return await connectFlow(i, { notice: '⚠️ **WhatsApp not linked.** Connect first, then run `/summary` again.' });
-        const school = i.channelId === process.env.DISCORD_CHANNEL_SCHOOL; // #coursework: class chats, answered there
-        const text = await summarizeSince(i.options.getInteger('hours') ?? 24, school);
-        const usg = process.env.DISCORD_CHANNEL_WHATSAPP || process.env.DISCORD_CHANNEL_ID;
-        if (!school && i.channelId !== usg) { // always lands in #usg; elsewhere just leave a pointer
-          await notify(text, 'whatsapp');
-          return await i.editReply(`📋 Posted in <#${usg}>.`);
-        }
+        // Answered in the channel it was run in; which chats it covers follows that channel
+        const text = await summarizeSince(i.options.getInteger('hours') ?? 24, scopeOf(i.channelId));
         const [first, ...rest] = chunk(text);
         await i.editReply(first);
         for (const part of rest) await i.followUp(part);
