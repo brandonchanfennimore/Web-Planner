@@ -1,7 +1,7 @@
 // /add: your own tasks, events and resources (things Brightspace / WhatsApp don't know about).
 import Anthropic from '@anthropic-ai/sdk';
 import { db } from './db.js';
-import { fmt, groupByDay } from './brightspace.js';
+import { fmt, groupByDay, tag } from './brightspace.js';
 
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_TEXT = 60_000; // chars kept per resource (~15k tokens), so /ask stays affordable
@@ -51,12 +51,26 @@ export function addEvent({ title, date, time, location, notes }) {
 // ---------- /edit, /delete, /finished ----------
 // Items are picked from autocomplete; value is 't:<assignments.uid>' or 'e:<events.id>'.
 
-// Autocomplete choices matching what you've typed. tasks: undone ones from 30 days back on.
-export function findItems(query, { events = true, undoneOnly = true } = {}) {
+// 'exam' / 'project' / 'quiz' / 'assignment'. Your /add tasks keep the type you gave;
+// Brightspace ones are guessed from the title (same rule as the EXAM/PROJECT/QUIZ tags).
+const TAG_TYPE = { '📝 EXAM ': 'exam', '🛠️ PROJECT ': 'project', '❓ QUIZ ': 'quiz' };
+export const typeOf = (t) => t.hash === 'manual' ? t.kind.toLowerCase() : TAG_TYPE[tag(`${t.title} ${t.kind ?? ''}`)] ?? 'assignment';
+
+// /exams list etc.: unfinished ones of that type from today on
+export function listTasks(type) {
+  const rows = db.prepare(`SELECT * FROM assignments WHERE due >= ? AND done = 0 AND (kind IS NULL OR kind != 'Available') ORDER BY due`)
+    .all(new Date(new Date().setHours(0, 0, 0, 0)).toISOString()).filter((r) => typeOf(r) === type);
+  const label = { exam: '📝 Exams', project: '🛠️ Projects', quiz: '❓ Quizzes', assignment: '📚 Assignments' }[type];
+  return `**${label}** (upcoming)\n` + (rows.map((r) => `• ${fmt(r.due)}: **${r.title}** (${r.course})`).join('\n') || 'None 🎉');
+}
+
+// Autocomplete choices matching what you've typed. tasks: undone ones from 30 days back on. type: only that type.
+export function findItems(query, { events = true, undoneOnly = true, type } = {}) {
   const like = `%${query}%`;
-  const tasks = db.prepare(`SELECT uid, title, course, due FROM assignments
+  const tasks = db.prepare(`SELECT uid, title, course, due, kind, hash FROM assignments
     WHERE title LIKE ? AND due >= ? AND (kind IS NULL OR kind != 'Available') ${undoneOnly ? 'AND done = 0' : ''}
-    ORDER BY due LIMIT 25`).all(like, new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString());
+    ORDER BY due ${type ? '' : 'LIMIT 25'}`).all(like, new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
+    .filter((t) => !type || typeOf(t) === type);
   const evs = events ? db.prepare('SELECT id, title, start FROM events WHERE title LIKE ? AND start >= ? ORDER BY start LIMIT 25')
     .all(like, new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()) : [];
   return [

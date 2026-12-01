@@ -11,6 +11,7 @@
 // /update           -> git pull the newest code from GitHub, then restart
 // /visualize [on|off] -> show a month grid above /calendar week|month (no option = flip)
 // /habit add|log|edit|delete|view|list -> daily habits with a GitHub-style heatmap
+// /exams, /assignments, /quizzes, /projects list|add|edit|delete -> one type of task
 // /groups add|remove|list -> which WhatsApp chats are watched, and for #usg or #coursework
 // /help             -> lists all of these
 // Only the app owner (you) may use them.
@@ -23,13 +24,14 @@ import { promisify } from 'node:util';
 import { summarizeSince, wa, connectWhatsApp, groups, groupsCommand } from './whatsapp.js';
 import { chunk, notify } from './notify.js';
 import { ask } from './ask.js';
-import { addCourse, addEvent, addFound, addResource, addTask, courseText, coursesListText, editCourse, removeCourse, refreshResource, abandonItem, deleteItem, editItem, findCourses, findItems, finishItem, scanResource } from './add.js';
+import { addCourse, addEvent, addFound, addResource, addTask, courseText, coursesListText, editCourse, removeCourse, refreshResource, abandonItem, deleteItem, editItem, findCourses, findItems, finishItem, listTasks, scanResource } from './add.js';
 import { db } from './db.js';
 import { calendarText, fmt, setSetting, setting, tag } from './brightspace.js';
 import { addHabit, deleteHabit, editHabit, habitNames, habitsList, logHabit, viewHabit } from './habits.js';
 
 const QR_WAIT_MIN = 3; // give up showing QR codes after this long
 
+const TYPES = { exams: 'exam', assignments: 'assignment', quizzes: 'quiz', projects: 'project' };
 const COMMANDS = [
   new SlashCommandBuilder()
     .setName('summary')
@@ -79,6 +81,7 @@ const COMMANDS = [
     .addStringOption((o) => o.setName('state').setDescription('on or off (leave empty to flip)')
       .addChoices({ name: 'on', value: 'on' }, { name: 'off', value: 'off' })),
   habitCommand(),
+  ...Object.entries(TYPES).map(([name, type]) => typeCommand(name, type)),
   new SlashCommandBuilder().setName('groups').setDescription('Choose which WhatsApp chats are watched')
     .addSubcommand((s) => s.setName('add').setDescription('Watch a group chat for #usg (default) or #coursework; re-add to move it')
       .addStringOption((o) => o.setName('name').setDescription('Start typing it').setRequired(true).setAutocomplete(true))
@@ -235,6 +238,28 @@ function habitCommand() {
     .addSubcommand((s) => s.setName('delete').setDescription('Delete a habit and its history').addStringOption(pick));
 }
 
+// /exams, /assignments, /quizzes, /projects: the same four subcommands, each limited to its type
+function typeCommand(name, type) {
+  const a = type === 'assignment' || type === 'exam' ? 'an' : 'a';
+  const pick = (o) => o.setName('item').setDescription('Start typing its name').setRequired(true).setAutocomplete(true);
+  return new SlashCommandBuilder().setName(name).setDescription(`Your ${name}: list, add, edit, delete`)
+    .addSubcommand((s) => s.setName('list').setDescription(`Upcoming ${name}`))
+    .addSubcommand((s) => s.setName('add').setDescription(`Add ${a} ${type}`)
+      .addStringOption((o) => o.setName('title').setDescription('Name').setRequired(true))
+      .addStringOption((o) => o.setName('date').setDescription('Day: 12/4, 12/4/2026 or 2026-12-04').setRequired(true))
+      .addStringOption((o) => o.setName('time').setDescription('Time: 4pm, 4:30pm or 16:00 (default 11:59 PM)'))
+      .addStringOption((o) => o.setName('course').setDescription('Course, e.g. GERMN 24100'))
+      .addStringOption((o) => o.setName('notes').setDescription('Details')))
+    .addSubcommand((s) => s.setName('edit').setDescription(`Change ${a} ${type} (fill in only what changes)`)
+      .addStringOption(pick)
+      .addStringOption((o) => o.setName('title').setDescription('New name'))
+      .addStringOption((o) => o.setName('date').setDescription('New day: 12/4, 12/4/2026 or 2026-12-04'))
+      .addStringOption((o) => o.setName('time').setDescription('New time: 4pm, 4:30pm or 16:00'))
+      .addStringOption((o) => o.setName('course').setDescription('New course'))
+      .addStringOption((o) => o.setName('notes').setDescription('New details')))
+    .addSubcommand((s) => s.setName('delete').setDescription(`Delete ${a} ${type} you added`).addStringOption(pick));
+}
+
 function itemCommand(name, description) {
   return new SlashCommandBuilder().setName(name).setDescription(description)
     .addStringOption((o) => o.setName('item').setDescription('Start typing its name').setRequired(true).setAutocomplete(true));
@@ -373,6 +398,9 @@ export function startDiscordBot() {
         const rows = db.prepare('SELECT id, title FROM resources WHERE title LIKE ? ORDER BY id DESC LIMIT 25').all(`%${i.options.getFocused()}%`);
         return i.respond(rows.map((r) => ({ name: `📎 ${r.title}`.slice(0, 100), value: String(r.id) }))).catch(console.error);
       }
+      if (TYPES[i.commandName]) {
+        return i.respond(findItems(i.options.getFocused(), { events: false, type: TYPES[i.commandName], undoneOnly: i.options.getSubcommand() !== 'delete' })).catch(console.error);
+      }
       const opts = ['finished', 'abandon'].includes(i.commandName) ? { events: false } : { undoneOnly: i.commandName !== 'delete' };
       return i.respond(findItems(i.options.getFocused(), opts)).catch(console.error);
     }
@@ -473,6 +501,16 @@ export function startDiscordBot() {
       if (i.commandName === 'scan') {
         await i.editReply('🔍 Scanning for assignments and exams…');
         return await offerScan(i, Number(i.options.getString('resource')));
+      }
+
+      if (TYPES[i.commandName]) {
+        const type = TYPES[i.commandName];
+        const opt = Object.fromEntries((i.options.data[0].options ?? []).map((o) => [o.name, o.value]));
+        const reply = { list: () => listTasks(type), add: () => addTask(type, opt), edit: () => editItem(opt.item, opt), delete: () => deleteItem(opt.item) }[i.options.getSubcommand()]();
+        const [first, ...rest] = chunk(reply);
+        await i.editReply({ content: first, allowedMentions: { parse: [] } });
+        for (const part of rest) await i.followUp({ content: part, allowedMentions: { parse: [] } });
+        return;
       }
 
       if (['edit', 'delete', 'finished', 'abandon'].includes(i.commandName)) {
