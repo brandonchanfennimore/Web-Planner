@@ -1,4 +1,5 @@
-// /add: your own tasks, events and resources (things Brightspace / WhatsApp don't know about).
+// Your own tasks, events and resources (things Brightspace / WhatsApp don't know about):
+// /exams /assignments /quizzes /projects /task /event, /resource add, /finished, /abandon.
 import Anthropic from '@anthropic-ai/sdk';
 import { db } from './db.js';
 import { fmt, groupByDay, tag } from './brightspace.js';
@@ -48,10 +49,10 @@ export function addEvent({ title, date, time, location, notes }) {
   return `📅 **${title}**, ${fmt(start)}${location ? ` @ ${location}` : ''}${notes ? `\n${notes}` : ''}`;
 }
 
-// ---------- /edit, /delete, /finished ----------
+// ---------- edit, delete, /finished ----------
 // Items are picked from autocomplete; value is 't:<assignments.uid>' or 'e:<events.id>'.
 
-// 'exam' / 'project' / 'quiz' / 'assignment'. Your /add tasks keep the type you gave;
+// 'exam' / 'project' / 'quiz' / 'assignment' / 'task'. Ones you added keep the type you gave;
 // Brightspace ones are guessed from the title (same rule as the EXAM/PROJECT/QUIZ tags).
 const TAG_TYPE = { '📝 EXAM ': 'exam', '🛠️ PROJECT ': 'project', '❓ QUIZ ': 'quiz' };
 export const typeOf = (t) => t.hash === 'manual' ? t.kind.toLowerCase() : TAG_TYPE[tag(`${t.title} ${t.kind ?? ''}`)] ?? 'assignment';
@@ -60,17 +61,26 @@ export const typeOf = (t) => t.hash === 'manual' ? t.kind.toLowerCase() : TAG_TY
 export function listTasks(type) {
   const rows = db.prepare(`SELECT * FROM assignments WHERE due >= ? AND done = 0 AND (kind IS NULL OR kind != 'Available') ORDER BY due`)
     .all(new Date(new Date().setHours(0, 0, 0, 0)).toISOString()).filter((r) => typeOf(r) === type);
-  const label = { exam: '📝 Exams', project: '🛠️ Projects', quiz: '❓ Quizzes', assignment: '📚 Assignments' }[type];
+  const label = { exam: '📝 Exams', project: '🛠️ Projects', quiz: '❓ Quizzes', assignment: '📚 Assignments', task: '✅ Tasks' }[type];
   return `**${label}** (upcoming)\n` + (rows.map((r) => `• ${fmt(r.due)}: **${r.title}** (${r.course})`).join('\n') || 'None 🎉');
 }
 
-// Autocomplete choices matching what you've typed. tasks: undone ones from 30 days back on. type: only that type.
+// /event list: your calendar from today on
+export function listEvents() {
+  const rows = db.prepare('SELECT * FROM events WHERE start >= ? ORDER BY start').all(new Date(new Date().setHours(0, 0, 0, 0)).toISOString());
+  return '**📅 Events** (upcoming)\n' + (rows.map((e) => `• ${fmt(e.start)}: **${e.title}**${e.location ? ` @ ${e.location}` : ''}`).join('\n') || 'None.');
+}
+
+// Autocomplete choices matching what you've typed. tasks: undone ones from 30 days back on.
+// type: only that kind ('event' = events only, else tasks of that type).
 export function findItems(query, { events = true, undoneOnly = true, type } = {}) {
+  if (type) events = type === 'event';
   const like = `%${query}%`;
   const tasks = db.prepare(`SELECT uid, title, course, due, kind, hash FROM assignments
     WHERE title LIKE ? AND due >= ? AND (kind IS NULL OR kind != 'Available') ${undoneOnly ? 'AND done = 0' : ''}
     ORDER BY due ${type ? '' : 'LIMIT 25'}`).all(like, new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
     .filter((t) => !type || typeOf(t) === type);
+  if (type === 'event') tasks.length = 0;
   const evs = events ? db.prepare('SELECT id, title, start FROM events WHERE title LIKE ? AND start >= ? ORDER BY start LIMIT 25')
     .all(like, new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()) : [];
   return [
@@ -93,7 +103,7 @@ const localTime = (iso) => { const d = new Date(iso); return `${d.getHours()}:${
 
 export function finishItem(ref) {
   const { isTask, id, row } = getItem(ref);
-  if (!isTask) throw new Error('Only tasks can be finished. Use `/delete` for events.');
+  if (!isTask) throw new Error('Only tasks can be finished. Use `/event delete` for events.');
   db.prepare('UPDATE assignments SET done = 1 WHERE uid = ?').run(id);
   return `✅ Finished **${row.title}**. It's off your lists.`;
 }
@@ -101,7 +111,7 @@ export function finishItem(ref) {
 // done = 2: abandoned. Hidden from lists like finished (they all check done = 0), but /ask knows the difference.
 export function abandonItem(ref) {
   const { isTask, id, row } = getItem(ref);
-  if (!isTask) throw new Error('Only tasks can be abandoned. Use `/delete` for events.');
+  if (!isTask) throw new Error('Only tasks can be abandoned. Use `/event delete` for events.');
   db.prepare('UPDATE assignments SET done = 2 WHERE uid = ?').run(id);
   return `🪦 Abandoned **${row.title}**. It's off your lists.`;
 }
@@ -139,7 +149,7 @@ export async function refreshResource(id) {
   return true;
 }
 
-// ---------- scan a resource for dated tasks (/add resource in #coursework, /scan) ----------
+// ---------- scan a resource for dated tasks (/resource add in #coursework, /scan) ----------
 
 const TASKS_SCHEMA = {
   type: 'object',
@@ -247,7 +257,7 @@ export function editCourse(course, { code, name, notes }) {
 export function removeCourse(course) {
   const { changes } = db.prepare('DELETE FROM courses WHERE code = ?').run(course);
   if (!changes) throw new Error(`${course} isn't in your course list.`);
-  return `🗑️ Removed **${course}** from your courses. Its tasks stay (use \`/finished\` or \`/delete\` for those).`;
+  return `🗑️ Removed **${course}** from your courses. Its tasks stay (use \`/finished\` or \`/exams delete\` etc. for those).`;
 }
 
 export const coursesListText = () => '📘 **Your courses**\n' + (db.prepare('SELECT * FROM courses ORDER BY code').all()

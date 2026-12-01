@@ -350,7 +350,7 @@ function digestsSameDay(firstTs) {
 }
 
 // Scheduled digest: only messages not yet summarized, then marks them done.
-// The 8 AM one is the morning brief: overnight messages plus USG tasks (/add with course USG), sent even if no messages.
+// The 8 AM one is the morning brief: overnight messages plus USG tasks (/task add or /assignments add with course USG), sent even if no messages.
 export async function runDigest(now = new Date()) {
   const morning = now.getHours() === 8;
   const rows = db.prepare('SELECT rowid, * FROM wa_messages WHERE digested = 0 AND chat NOT IN (SELECT value FROM json_each(?)) ORDER BY ts').all(schoolChats());

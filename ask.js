@@ -1,5 +1,5 @@
 // /ask: answers a question from the saved WhatsApp messages and/or Brightspace assignments,
-// plus your /add events and the resources added in that channel.
+// plus your /event items and the resources added in that channel.
 // scope 'whatsapp' = #usg, 'school' = #coursework, anything else = both.
 import Anthropic from '@anthropic-ai/sdk';
 import { readFileSync } from 'node:fs';
@@ -42,7 +42,7 @@ function schoolContext() {
 
 function eventsContext() {
   const rows = db.prepare('SELECT * FROM events WHERE start >= ? ORDER BY start').all(iso(Date.now() - 30 * DAY));
-  return '# My calendar (from /add event)\n' + (rows.map((e) =>
+  return '# My calendar (from /event)\n' + (rows.map((e) =>
     `- ${fmt(e.start)}: ${e.title}${e.location ? ` @ ${e.location}` : ''}${e.notes ? ` (${e.notes})` : ''}`).join('\n') || 'Nothing.');
 }
 

@@ -51,7 +51,7 @@ db.exec(`
     summary       TEXT NOT NULL
   );
 
-  -- Your own calendar: /add event (hangouts, appointments, USG events)
+  -- Your own calendar: /event add (hangouts, appointments, USG events)
   CREATE TABLE IF NOT EXISTS events (
     id         INTEGER PRIMARY KEY,
     title      TEXT NOT NULL,
@@ -61,7 +61,7 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
   );
 
-  -- /add resource: links and files, read once and saved as text for /ask
+  -- /resource add: links and files, read once and saved as text for /ask
   CREATE TABLE IF NOT EXISTS resources (
     id         INTEGER PRIMARY KEY,
     title      TEXT NOT NULL,

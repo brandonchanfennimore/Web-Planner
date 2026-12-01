@@ -2,8 +2,8 @@
 // /summary [hours]  -> AI recap: #usg = USG chats, #coursework = class chats, anywhere else = all chats in one
 // /connect [fresh]  -> relink WhatsApp: shows the QR code right in the chat
 // /ask <question>   -> answers from WhatsApp (#usg), Brightspace (#coursework), or both elsewhere
-// /add <type> ...    -> your own assignment/quiz/exam/project, calendar event, or resource (link/file)
-// /edit, /delete, /finished, /abandon <item> -> change a task or event (item list autocompletes)
+// /resource add     -> give the bot a link or file to read
+// /finished, /abandon <item> -> hide a task from lists (item list autocompletes)
 // /scan <resource>  -> find dated assignments/exams in a saved resource, add the ones you approve
 // /calendar <day|week|month> -> everything due today / next 7 days / next 30 days
 // /course <course>  -> everything upcoming for one course (cs235, 235, "software design")
@@ -11,8 +11,8 @@
 // /update           -> git pull the newest code from GitHub, then restart
 // /visualize [on|off] -> show a month grid above /calendar week|month (no option = flip)
 // /habit add|log|edit|delete|view|list -> daily habits with a GitHub-style heatmap
-// /exams, /assignments, /quizzes, /projects list|add|edit|delete -> one type of task
-// /groups add|remove|list -> which WhatsApp chats are watched, and for #usg or #coursework
+// /exams, /assignments, /quizzes, /projects, /task, /event list|add|edit|delete -> one kind of item
+// /groups add|delete|list -> which WhatsApp chats are watched, and for #usg or #coursework
 // /help             -> lists all of these
 // Only the app owner (you) may use them.
 import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, Client, StringSelectMenuBuilder, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder } from 'discord.js';
@@ -24,14 +24,14 @@ import { promisify } from 'node:util';
 import { summarizeSince, wa, connectWhatsApp, groups, groupsCommand } from './whatsapp.js';
 import { chunk, notify } from './notify.js';
 import { ask } from './ask.js';
-import { addCourse, addEvent, addFound, addResource, addTask, courseText, coursesListText, editCourse, removeCourse, refreshResource, abandonItem, deleteItem, editItem, findCourses, findItems, finishItem, listTasks, scanResource } from './add.js';
+import { addCourse, addEvent, addFound, addResource, addTask, courseText, coursesListText, editCourse, removeCourse, refreshResource, abandonItem, deleteItem, editItem, findCourses, findItems, finishItem, listEvents, listTasks, scanResource } from './add.js';
 import { db } from './db.js';
 import { calendarText, fmt, setSetting, setting, tag } from './brightspace.js';
 import { addHabit, deleteHabit, editHabit, habitNames, habitsList, logHabit, viewHabit } from './habits.js';
 
 const QR_WAIT_MIN = 3; // give up showing QR codes after this long
 
-const TYPES = { exams: 'exam', assignments: 'assignment', quizzes: 'quiz', projects: 'project' };
+const TYPES = { exams: 'exam', assignments: 'assignment', quizzes: 'quiz', projects: 'project', task: 'task', event: 'event' };
 const COMMANDS = [
   new SlashCommandBuilder()
     .setName('summary')
@@ -47,15 +47,7 @@ const COMMANDS = [
     .setName('ask')
     .setDescription('Ask about your WhatsApp chats or coursework')
     .addStringOption((o) => o.setName('question').setDescription('Your question').setRequired(true)),
-  addCommand(),
-  itemCommand('edit', 'Change a task or event (fill in only what changes)')
-    .addStringOption((o) => o.setName('title').setDescription('New name'))
-    .addStringOption((o) => o.setName('date').setDescription('New day: 12/4, 12/4/2026 or 2026-12-04'))
-    .addStringOption((o) => o.setName('time').setDescription('New time: 4pm, 4:30pm or 16:00'))
-    .addStringOption((o) => o.setName('course').setDescription('New course (tasks)'))
-    .addStringOption((o) => o.setName('location').setDescription('New location (events)'))
-    .addStringOption((o) => o.setName('notes').setDescription('New details')),
-  itemCommand('delete', 'Delete a task or event you added'),
+  resourceCommand(),
   itemCommand('finished', 'Mark a task done (hides it from lists)'),
   itemCommand('abandon', "Drop a task you won't do (hides it from lists)"),
   new SlashCommandBuilder().setName('calendar').setDescription('Everything due: today, this week or this month')
@@ -87,7 +79,7 @@ const COMMANDS = [
       .addStringOption((o) => o.setName('name').setDescription('Start typing it').setRequired(true).setAutocomplete(true))
       .addStringOption((o) => o.setName('channel').setDescription('Where its alerts and summaries go (default usg)')
         .addChoices({ name: 'usg', value: 'usg' }, { name: 'coursework', value: 'coursework' })))
-    .addSubcommand((s) => s.setName('remove').setDescription('Stop watching a chat')
+    .addSubcommand((s) => s.setName('delete').setDescription('Stop watching a chat')
       .addStringOption((o) => o.setName('name').setDescription('Start typing it').setRequired(true).setAutocomplete(true)))
     .addSubcommand((s) => s.setName('list').setDescription('Show watched chats')),
   new SlashCommandBuilder().setName('help').setDescription('List all commands'),
@@ -99,7 +91,7 @@ const COMMANDS = [
 export function helpText() {
   const opts = (list = []) => list.map((o) => (o.required ? ` ${o.name}:` : ` [${o.name}]`)).join('');
   return '**Commands**\n' + COMMANDS.map((c) => c.toJSON()).map((c) => {
-    const subs = (c.options ?? []).filter((o) => o.type === 1); // subcommands, e.g. /add exam
+    const subs = (c.options ?? []).filter((o) => o.type === 1); // subcommands, e.g. /exams add
     if (!subs.length) return `**/${c.name}**${opts(c.options)} — ${c.description}`;
     return `**/${c.name}** — ${c.description}\n` + subs.map((s) => `  • \`${s.name}\`${opts(s.options)} — ${s.description}`).join('\n');
   }).join('\n');
@@ -238,24 +230,27 @@ function habitCommand() {
     .addSubcommand((s) => s.setName('delete').setDescription('Delete a habit and its history').addStringOption(pick));
 }
 
-// /exams, /assignments, /quizzes, /projects: the same four subcommands, each limited to its type
+// /exams, /assignments, /quizzes, /projects, /task, /event: the same four subcommands, each limited to its kind
 function typeCommand(name, type) {
-  const a = type === 'assignment' || type === 'exam' ? 'an' : 'a';
+  const a = type === 'assignment' || type === 'exam' || type === 'event' ? 'an' : 'a';
+  const ev = type === 'event'; // events have a location instead of a course, and default to all day
+  const where = (o, prefix) => ev ? o.setName('location').setDescription(prefix ? 'New location' : 'Where')
+    : o.setName('course').setDescription(prefix ? 'New course' : 'Course, e.g. GERMN 24100');
   const pick = (o) => o.setName('item').setDescription('Start typing its name').setRequired(true).setAutocomplete(true);
-  return new SlashCommandBuilder().setName(name).setDescription(`Your ${name}: list, add, edit, delete`)
-    .addSubcommand((s) => s.setName('list').setDescription(`Upcoming ${name}`))
+  return new SlashCommandBuilder().setName(name).setDescription(`Your ${ev ? 'calendar events' : type === 'task' ? 'tasks' : name}: list, add, edit, delete`)
+    .addSubcommand((s) => s.setName('list').setDescription(`Upcoming ${ev ? 'events' : type === 'task' ? 'tasks' : name}`))
     .addSubcommand((s) => s.setName('add').setDescription(`Add ${a} ${type}`)
       .addStringOption((o) => o.setName('title').setDescription('Name').setRequired(true))
       .addStringOption((o) => o.setName('date').setDescription('Day: 12/4, 12/4/2026 or 2026-12-04').setRequired(true))
-      .addStringOption((o) => o.setName('time').setDescription('Time: 4pm, 4:30pm or 16:00 (default 11:59 PM)'))
-      .addStringOption((o) => o.setName('course').setDescription('Course, e.g. GERMN 24100'))
+      .addStringOption((o) => o.setName('time').setDescription(`Time: 4pm, 4:30pm or 16:00 (default ${ev ? 'all day' : '11:59 PM'})`))
+      .addStringOption((o) => where(o))
       .addStringOption((o) => o.setName('notes').setDescription('Details')))
     .addSubcommand((s) => s.setName('edit').setDescription(`Change ${a} ${type} (fill in only what changes)`)
       .addStringOption(pick)
       .addStringOption((o) => o.setName('title').setDescription('New name'))
       .addStringOption((o) => o.setName('date').setDescription('New day: 12/4, 12/4/2026 or 2026-12-04'))
       .addStringOption((o) => o.setName('time').setDescription('New time: 4pm, 4:30pm or 16:00'))
-      .addStringOption((o) => o.setName('course').setDescription('New course'))
+      .addStringOption((o) => where(o, true))
       .addStringOption((o) => o.setName('notes').setDescription('New details')))
     .addSubcommand((s) => s.setName('delete').setDescription(`Delete ${a} ${type} you added`).addStringOption(pick));
 }
@@ -265,26 +260,13 @@ function itemCommand(name, description) {
     .addStringOption((o) => o.setName('item').setDescription('Start typing its name').setRequired(true).setAutocomplete(true));
 }
 
-// /add assignment|quiz|exam|project|event|resource, each with its own fill-in boxes
-function addCommand() {
-  const cmd = new SlashCommandBuilder().setName('add').setDescription('Add a task, event or resource');
-  const when = (s, what) => s
-    .addStringOption((o) => o.setName('title').setDescription('Name').setRequired(true))
-    .addStringOption((o) => o.setName('date').setDescription('Day: 12/4, 12/4/2026 or 2026-12-04').setRequired(true))
-    .addStringOption((o) => o.setName('time').setDescription(`Time: 4pm, 4:30pm or 16:00 (default ${what})`));
-  for (const type of ['assignment', 'quiz', 'exam', 'project']) {
-    cmd.addSubcommand((s) => when(s.setName(type).setDescription(`Add a${type === 'assignment' || type === 'exam' ? 'n' : ''} ${type}`), '11:59 PM')
-      .addStringOption((o) => o.setName('course').setDescription('Course, e.g. GERMN 24100'))
-      .addStringOption((o) => o.setName('notes').setDescription('Details')));
-  }
-  cmd.addSubcommand((s) => when(s.setName('event').setDescription('Add to your calendar (hangouts, appointments, events)'), 'all day')
-    .addStringOption((o) => o.setName('location').setDescription('Where'))
-    .addStringOption((o) => o.setName('notes').setDescription('Details')));
-  cmd.addSubcommand((s) => s.setName('resource').setDescription('Give the bot a link or file to read (syllabus, flyer, doc)')
-    .addStringOption((o) => o.setName('link').setDescription('A web page or PDF link'))
-    .addAttachmentOption((o) => o.setName('file').setDescription('A PDF, image or text file'))
-    .addStringOption((o) => o.setName('title').setDescription('Name for it (default: file or page name)')));
-  return cmd;
+// /resource add: give the bot a link or file to read
+function resourceCommand() {
+  return new SlashCommandBuilder().setName('resource').setDescription('Links and files the bot reads for /ask')
+    .addSubcommand((s) => s.setName('add').setDescription('Give the bot a link or file to read (syllabus, flyer, doc)')
+      .addStringOption((o) => o.setName('link').setDescription('A web page or PDF link'))
+      .addAttachmentOption((o) => o.setName('file').setDescription('A PDF, image or text file'))
+      .addStringOption((o) => o.setName('title').setDescription('Name for it (default: file or page name)')));
 }
 
 // Which data a channel is about: #usg = WhatsApp, #coursework = school, anywhere else = both
@@ -383,7 +365,7 @@ export function startDiscordBot() {
     }
     if (i.isAutocomplete()) { // item list for /edit, /delete, /finished; resource list for /scan
       if (i.user.id !== ownerId) return i.respond([]).catch(console.error);
-      if (i.commandName === 'groups') { // add: all your WhatsApp groups (re-adding moves one); remove: watched ones
+      if (i.commandName === 'groups') { // add: all your WhatsApp groups (re-adding moves one); delete: watched ones
         const q = i.options.getFocused().toLowerCase();
         const pool = i.options.getSubcommand() === 'add' ? (wa.groupNames ?? []) : groups();
         return i.respond(pool.filter((g) => g.toLowerCase().includes(q)).slice(0, 25).map((g) => ({ name: g.slice(0, 100), value: g }))).catch(console.error);
@@ -399,10 +381,9 @@ export function startDiscordBot() {
         return i.respond(rows.map((r) => ({ name: `📎 ${r.title}`.slice(0, 100), value: String(r.id) }))).catch(console.error);
       }
       if (TYPES[i.commandName]) {
-        return i.respond(findItems(i.options.getFocused(), { events: false, type: TYPES[i.commandName], undoneOnly: i.options.getSubcommand() !== 'delete' })).catch(console.error);
+        return i.respond(findItems(i.options.getFocused(), { type: TYPES[i.commandName], undoneOnly: i.options.getSubcommand() !== 'delete' })).catch(console.error);
       }
-      const opts = ['finished', 'abandon'].includes(i.commandName) ? { events: false } : { undoneOnly: i.commandName !== 'delete' };
-      return i.respond(findItems(i.options.getFocused(), opts)).catch(console.error);
+      return i.respond(findItems(i.options.getFocused(), { events: false })).catch(console.error); // /finished, /abandon
     }
     if (!i.isChatInputCommand()) return;
     if (i.user.id !== ownerId) {
@@ -422,25 +403,15 @@ export function startDiscordBot() {
         return;
       }
 
-      if (i.commandName === 'add') {
-        const type = i.options.getSubcommand();
+      if (i.commandName === 'resource') {
         const opt = Object.fromEntries(i.options.data[0].options.map((o) => [o.name, o.value]));
-        if (type === 'resource') {
-          const file = i.options.getAttachment('file');
-          if (!file && !opt.link) return await i.editReply('⚠️ Give a `link` or a `file`.');
-          const scope = scopeOf(i.channelId);
-          const { id, reply } = await addResource({ url: file?.url ?? opt.link, name: file?.name, title: opt.title, scope });
-          await i.editReply({ content: reply, allowedMentions: { parse: [] } });
-          if (scope === 'school') await offerScan(i, id); // coursework: look for dates to add
-          return;
-        }
-        if (type === 'event') {
-          const text = addEvent(opt);
-          const cal = process.env.DISCORD_CHANNEL_CALENDAR; // future #calendar channel
-          if (cal && cal !== i.channelId) await notify(text, 'calendar');
-          return await i.editReply({ content: text, allowedMentions: { parse: [] } });
-        }
-        return await i.editReply({ content: addTask(type, opt), allowedMentions: { parse: [] } });
+        const file = i.options.getAttachment('file');
+        if (!file && !opt.link) return await i.editReply('⚠️ Give a `link` or a `file`.');
+        const scope = scopeOf(i.channelId);
+        const { id, reply } = await addResource({ url: file?.url ?? opt.link, name: file?.name, title: opt.title, scope });
+        await i.editReply({ content: reply, allowedMentions: { parse: [] } });
+        if (scope === 'school') await offerScan(i, id); // coursework: look for dates to add
+        return;
       }
 
       if (i.commandName === 'update') return await update(i);
@@ -506,16 +477,24 @@ export function startDiscordBot() {
       if (TYPES[i.commandName]) {
         const type = TYPES[i.commandName];
         const opt = Object.fromEntries((i.options.data[0].options ?? []).map((o) => [o.name, o.value]));
-        const reply = { list: () => listTasks(type), add: () => addTask(type, opt), edit: () => editItem(opt.item, opt), delete: () => deleteItem(opt.item) }[i.options.getSubcommand()]();
+        const sub = i.options.getSubcommand();
+        const reply = {
+          list: () => (type === 'event' ? listEvents() : listTasks(type)),
+          add: () => (type === 'event' ? addEvent(opt) : addTask(type, opt)),
+          edit: () => editItem(opt.item, opt),
+          delete: () => deleteItem(opt.item),
+        }[sub]();
+        const cal = process.env.DISCORD_CHANNEL_CALENDAR; // new events also go to #calendar, if set
+        if (type === 'event' && sub === 'add' && cal && cal !== i.channelId) await notify(reply, 'calendar');
         const [first, ...rest] = chunk(reply);
         await i.editReply({ content: first, allowedMentions: { parse: [] } });
         for (const part of rest) await i.followUp({ content: part, allowedMentions: { parse: [] } });
         return;
       }
 
-      if (['edit', 'delete', 'finished', 'abandon'].includes(i.commandName)) {
+      if (['finished', 'abandon'].includes(i.commandName)) {
         const opt = Object.fromEntries(i.options.data.map((o) => [o.name, o.value]));
-        const reply = { edit: () => editItem(opt.item, opt), delete: () => deleteItem(opt.item), finished: () => finishItem(opt.item), abandon: () => abandonItem(opt.item) }[i.commandName]();
+        const reply = { finished: () => finishItem(opt.item), abandon: () => abandonItem(opt.item) }[i.commandName]();
         return await i.editReply({ content: reply, allowedMentions: { parse: [] } });
       }
 

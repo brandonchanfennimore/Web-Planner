@@ -82,7 +82,7 @@ export function tag(title) {
 }
 
 // Due today + next 2 weeks, as Discord text. Also used by the USG morning brief.
-// usg: only tasks you /add with course USG (for the #usg brief); otherwise everything but those.
+// usg: only tasks you /task add or /assignments add with course USG (for the #usg brief); otherwise everything but those.
 export function dueText(now = new Date(), { usg = false } = {}) {
   const midnight = new Date(now).setHours(0, 0, 0, 0); // local midnight (TZ from .env)
   const day = 24 * 60 * 60 * 1000;
@@ -100,7 +100,7 @@ export function dueText(now = new Date(), { usg = false } = {}) {
 }
 
 // /calendar: every unfinished task due today / in the next 7 days / next 30 days, grouped by day.
-// scope (from the channel): 'school' = coursework only, 'whatsapp' = USG tasks only, 'all' = everything + /add events.
+// scope (from the channel): 'school' = coursework only, 'whatsapp' = USG tasks only, 'all' = everything + /event items.
 export function calendarText(range = 'week', scope = 'all', now = new Date()) {
   const days = { day: 1, week: 7, month: 30 }[range];
   const start = new Date(now).setHours(0, 0, 0, 0); // local midnight (TZ from .env)
