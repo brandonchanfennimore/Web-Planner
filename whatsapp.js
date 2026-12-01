@@ -87,6 +87,24 @@ export function matchKeyword(text, words) {
   });
 }
 
+// A message that @'s several people (e.g. Office Hours task lists): keep only the lines about me.
+// A section starts at a line with an @mention and runs until the next one; lines before the first are dropped.
+// mine(line) = is this line's mention me. Nothing found = whole message, so nothing is ever lost.
+export function myPart(text, mine) {
+  let keep = false;
+  const out = text.split('\n').filter((line) => {
+    if (/@\S/.test(line)) keep = mine(line);
+    return keep;
+  });
+  return out.join('\n').trim() || text;
+}
+
+// My @ tokens in message text: WhatsApp writes mentions as @<number> (phone or LID)
+async function myTokens(msg) {
+  const me = (await msg.getMentions().catch(() => [])).find((c) => c.isMe);
+  return [me?.id?.user, wa.client?.info?.wid?.user].filter(Boolean).map((u) => `@${u}`);
+}
+
 async function whyAlert(msg) {
   try {
     if (msg.mentionedIds.length && (await msg.getMentions()).some((c) => c.isMe)) return 'mention';
@@ -126,7 +144,17 @@ async function saveMessage(msg, chatName, { backfill = false } = {}) {
   const { changes } = insertMsg.run(msg.id._serialized, chatName, author, body, msg.fromMe ? 1 : 0, ts, reason);
   if (reason && changes) {
     const source = JSON.parse(schoolChats()).includes(chatName) ? 'brightspace' : 'whatsapp'; // #coursework or #usg
-    await alert(source, reason, `🔔 **${LABEL[reason]}** in *${chatName}*\n**${author}:** ${body}`, true);
+    let text = body; // the full message is still saved for digests and /ask
+    if (msg.mentionedIds?.length > 1) {
+      const tokens = await myTokens(msg);
+      // a real @ of me wins; the name keyword only counts if no @ token found (so "@Brandon M" isn't me)
+      text = myPart(body, (line) => tokens.length ? tokens.some((t) => line.includes(t)) : !!matchKeyword(line, keywords()));
+    }
+    // WhatsApp stores @'s as numbers ("@15551234567"); show names instead
+    for (const c of await msg.getMentions().catch(() => [])) {
+      text = text.replaceAll(`@${c.id.user}`, `@${c.isMe ? 'you' : c.pushname || c.name || c.number}`);
+    }
+    await alert(source, reason, `🔔 **${LABEL[reason]}** in *${chatName}*\n**${author}:** ${text}`, true);
   }
   return changes;
 }
@@ -416,5 +444,11 @@ if (import.meta.main) {
   assert.equal(matchKeyword('hey @Brandon!', ['brandon']), 'brandon');
   assert.equal(matchKeyword('brandons cat', ['brandon']), undefined);
   assert.equal(matchKeyword('Who is on Spring Gala (setup)?', ['spring gala (setup)']), 'spring gala (setup)');
+  const mine = (l) => l.includes('@111');
+  const tasks = 'Tasks for Tuesday!\n@222 make the flyer\n@111 book the room\n- confirm by 5pm\n@333 order food';
+  assert.equal(myPart(tasks, mine), '@111 book the room\n- confirm by 5pm');
+  assert.equal(myPart('@222 and @111: set up chairs', mine), '@222 and @111: set up chairs');
+  assert.equal(myPart('@222 do this', mine), '@222 do this'); // not found: whole message
+  if (process.argv[2] === 'unit') { console.log('whatsapp unit ok'); process.exit(0); }
   console.log('messages summarized:', await runDigest());
 }

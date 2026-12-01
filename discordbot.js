@@ -94,8 +94,18 @@ export function helpText() {
     const subs = (c.options ?? []).filter((o) => o.type === 1); // subcommands, e.g. /exams add
     if (!subs.length) return `**/${c.name}**${opts(c.options)} — ${c.description}`;
     return `**/${c.name}** — ${c.description}\n` + subs.map((s) => `  • \`${s.name}\`${opts(s.options)} — ${s.description}`).join('\n');
-  }).join('\n');
+  }).join('\n') + AUTOMATIC;
 }
+
+// What the bot does on its own (not commands), shown at the end of /help
+const AUTOMATIC = `
+
+**Automatic**
+• 🔔 Instant alert when you're @'d, replied to, or a keyword appears in a watched chat. It goes to that chat's channel (#usg or #coursework).
+• ✂️ When one message @'s several people (e.g. Office Hours tasks), the alert shows only your part. Digests and /ask still see the whole message.
+• 💬 USG digest at 12 AM, 8 AM, 12 PM, 4 PM and 8 PM in #usg.
+• ☀️ 8 AM in #coursework: what's due, plus a recap of class chats if they have new messages.
+• 📚 Brightspace checked every 3 hours; new or changed items are posted.`;
 
 // ---------- /update ----------
 const DIR = new URL('.', import.meta.url).pathname;
