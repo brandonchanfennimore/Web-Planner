@@ -245,7 +245,7 @@ function typeCommand(name, type) {
   const a = type === 'assignment' || type === 'exam' || type === 'event' ? 'an' : 'a';
   const ev = type === 'event'; // events have a location instead of a course, and default to all day
   const where = (o, prefix) => ev ? o.setName('location').setDescription(prefix ? 'New location' : 'Where')
-    : o.setName('course').setDescription(prefix ? 'New course' : 'Course, e.g. GERMN 24100');
+    : o.setName('course').setDescription(prefix ? 'New course' : 'Course, e.g. GERMN 24100').setAutocomplete(true);
   const pick = (o) => o.setName('item').setDescription('Start typing its name').setRequired(true).setAutocomplete(true);
   return new SlashCommandBuilder().setName(name).setDescription(`Your ${ev ? 'calendar events' : type === 'task' ? 'tasks' : name}: list, add, edit, delete`)
     .addSubcommand((s) => s.setName('list').setDescription(`Upcoming ${ev ? 'events' : type === 'task' ? 'tasks' : name}`))
@@ -381,8 +381,8 @@ export function startDiscordBot() {
         return i.respond(pool.filter((g) => g.toLowerCase().includes(q)).slice(0, 25).map((g) => ({ name: g.slice(0, 100), value: g }))).catch(console.error);
       }
       if (i.commandName === 'habit') return i.respond(habitNames(i.options.getFocused()).map((n) => ({ name: n, value: n }))).catch(console.error);
-      if (i.commandName === 'course' || i.commandName === 'courses') {
-        const listed = (c) => i.commandName === 'course' || c.name; // /courses edit|remove: only your listed ones
+      if (i.commandName === 'course' || i.commandName === 'courses' || i.options.getFocused(true).name === 'course') {
+        const listed = (c) => i.commandName === 'course' || c.name; // /courses edit|remove, /assignments etc.: only your listed ones
         return i.respond(findCourses(i.options.getFocused()).filter(listed).slice(0, 25)
           .map((c) => ({ name: `${c.code}${c.name ? `: ${c.name}` : ''}`.slice(0, 100), value: c.code }))).catch(console.error);
       }

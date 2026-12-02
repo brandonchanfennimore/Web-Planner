@@ -54,10 +54,13 @@ let digestSlot;
 setInterval(() => {
   const now = new Date();
   const slot = `${now.toDateString()} ${now.getHours()}`;
+  if (now.getHours() === 6 && now.getMinutes() < 5 && digestSlot !== slot) { // 6 AM: recheck saved links, e.g. CSCI 235 schedule page
+    digestSlot = slot;
+    safely('Link recheck', recheckResources);
+  }
   if (!DIGEST_AT_HOURS.includes(now.getHours()) || now.getMinutes() >= 5 || digestSlot === slot) return;
   digestSlot = slot;
   digest();
-  if (now.getHours() === 8) safely('Link recheck', recheckResources); // e.g. CSCI 235 schedule page
   if (now.getHours() === 8) safely('Class chat digest', classChatDigest); // /groups chats set to coursework
 }, 60 * 1000);
 
