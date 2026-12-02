@@ -127,8 +127,9 @@ const AUTOMATIC = `
 **Automatic**
 • 🔔 Instant alert when you're @'d, replied to, or a keyword appears in a watched chat. It goes to that chat's channel (#usg or #coursework).
 • ✂️ When one message @'s several people (e.g. Office Hours tasks), the alert shows only your part. Digests and /ask still see the whole message.
-• 💬 USG digest at 12 AM, 8 AM, 12 PM, 4 PM and 8 PM in #usg.
-• ☀️ 8 AM in #coursework: what's due, plus a recap of class chats if they have new messages.
+• 💬 USG digest at 12 AM, 8 AM, 12 PM, 4 PM and 8 PM in #usg (no @).
+• ☀️ 8 AM in #coursework: what's due, plus a recap of class chats if they have new messages (no @).
+• 🌅 8 AM in #everything, the one that @'s you: what USG and class chats need from you (last 24h), plus every task and event in the next 7 days.
 • 📚 Brightspace checked every 3 hours; new or changed items are posted.`;
 
 // ---------- /update ----------

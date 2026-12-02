@@ -1,6 +1,6 @@
 // Main program: npm start
 import { checkBrightspace, morningDigest } from './brightspace.js';
-import { classChatDigest, connectWhatsApp, stopWhatsApp, runDigest } from './whatsapp.js';
+import { classChatDigest, connectWhatsApp, dailyDigest, stopWhatsApp, runDigest } from './whatsapp.js';
 import { notify } from './notify.js';
 import { recheckResources, startDiscordBot } from './discordbot.js';
 import { checkUsgSheet } from './usgsheet.js';
@@ -16,7 +16,9 @@ const DIGEST_AT_HOURS = [0, 8, 12, 16, 20]; // USG digest times (local clock, TZ
 // Runs a job; if it throws, logs it and tells you on Discord instead of crashing
 async function safely(name, job, hideSecret) {
   try {
-    console.log(new Date().toISOString(), name, 'ok:', await job());
+    const result = await job();
+    console.log(new Date().toISOString(), name, 'ok:', result);
+    return result;
   } catch (err) {
     console.error(name, err);
     let msg = String(err.message);
@@ -60,8 +62,12 @@ setInterval(() => {
   }
   if (!DIGEST_AT_HOURS.includes(now.getHours()) || now.getMinutes() >= 5 || digestSlot === slot) return;
   digestSlot = slot;
-  digest();
-  if (now.getHours() === 8) safely('Class chat digest', classChatDigest); // /groups chats set to coursework
+  if (now.getHours() !== 8) return digest();
+  (async () => { // 8 AM: USG brief, class chats, then the combined daily digest that uses both
+    await digest();
+    const classPoints = await safely('Class chat digest', classChatDigest);
+    await safely('Daily digest', () => dailyDigest(classPoints ?? []));
+  })();
 }, 60 * 1000);
 
 // On Ctrl+C / pm2 stop: close WhatsApp's Chrome properly so the login is saved intact,

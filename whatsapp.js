@@ -9,7 +9,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { db } from './db.js';
 import { alert, notify } from './notify.js';
-import { dueText, fmt, setSetting, setting } from './brightspace.js';
+import { calendarText, dueText, fmt, setSetting, setting } from './brightspace.js';
 
 const { Client, LocalAuth } = wwebjs;
 
@@ -398,32 +398,42 @@ export async function runDigest(now = new Date()) {
   }
 
   let body = 'No new messages.';
-  let forMe = false;
   if (rows.length) {
     const { for_you, summary } = await summarize(rows, 'Messages since the last summary', digestsSameDay(rows[0].ts));
     db.prepare('INSERT INTO wa_digests (message_count, for_you, summary) VALUES (?, ?, ?)')
       .run(rows.length, JSON.stringify(for_you), summary);
     // Mark done only after success, so a failed run retries the same messages next time
     db.prepare('UPDATE wa_messages SET digested = 1 WHERE rowid IN (SELECT value FROM json_each(?))').run(JSON.stringify(rows.map((r) => r.rowid)));
-    forMe = for_you.length > 0;
     body = `**For you**\n${forYouText(for_you)}\n\n**Everything else**\n${summary}`;
   }
   const since = rows.length ? ` (${rows.length} messages since ${fmt(rows[0].ts)})` : '';
   const text = morning
     ? `☀️ **Morning brief, ${now.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}**${since}\n\n${body}\n\n📌 **USG tasks**\n${dueText(now, { usg: true })}`
     : `💬 **WhatsApp digest**${since}\n\n${body}`;
-  await alert('whatsapp', morning ? 'brief' : 'digest', text, forMe); // ping only if something is for you
+  await alert('whatsapp', morning ? 'brief' : 'digest', text); // no ping: the daily digest in #everything does that
   return rows.length;
 }
 
 // 8 AM in #coursework: summary of the class chats since the last one. Silent when there's nothing.
+// Returns its "for you" points so the daily digest can include them.
 export async function classChatDigest() {
   const rows = db.prepare('SELECT rowid, * FROM wa_messages WHERE digested = 0 AND chat IN (SELECT value FROM json_each(?)) ORDER BY ts').all(schoolChats());
-  if (!rows.length) return 0;
+  if (!rows.length) return [];
   const { for_you, summary } = await summarize(rows, 'Class group chat messages since the last summary');
   db.prepare('UPDATE wa_messages SET digested = 1 WHERE rowid IN (SELECT value FROM json_each(?))').run(JSON.stringify(rows.map((r) => r.rowid)));
-  await alert('brightspace', 'class-chats', `💬 **Class chats** (${rows.length} messages since ${fmt(rows[0].ts)})\n\n**For you**\n${forYouText(for_you)}\n\n**Everything else**\n${summary}`, for_you.length > 0);
-  return rows.length;
+  await alert('brightspace', 'class-chats', `💬 **Class chats** (${rows.length} messages since ${fmt(rows[0].ts)})\n\n**For you**\n${forYouText(for_you)}\n\n**Everything else**\n${summary}`);
+  return for_you;
+}
+
+// 8 AM in #everything, the one digest that @'s you: what the chats (USG + class) need from you
+// in the last 24h, plus every task and /event in the next 7 days. Run after runDigest and classChatDigest.
+export async function dailyDigest(classPoints = [], now = new Date()) {
+  const since = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+  const usg = db.prepare('SELECT for_you FROM wa_digests WHERE created_at >= ?').all(since).flatMap((d) => JSON.parse(d.for_you));
+  const text = `🌅 **Daily digest, ${now.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}**\n\n` +
+    `**For you from the chats** (last 24h)\n${forYouText([...usg, ...classPoints])}\n\n${calendarText('week', 'all', now)}`;
+  await alert('daily', 'daily', text, true);
+  return usg.length + classPoints.length;
 }
 
 // On-demand recap of the last N hours (npm run summary). Doesn't affect the scheduled digest.
