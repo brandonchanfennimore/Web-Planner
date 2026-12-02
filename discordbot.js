@@ -12,6 +12,7 @@
 // /restart          -> restart the whole bot; /stop, /start -> pause or resume WhatsApp watching (Discord stays on)
 // /visualize [on|off] -> show a month grid above /calendar week|month (no option = flip)
 // /habit add|log|edit|delete|view|list -> daily habits with a GitHub-style heatmap
+// /spend add|list|edit|delete|undo, /spending view -> money log with the same heatmaps
 // /exams, /assignments, /quizzes, /projects, /task, /event list|add|edit|delete -> one kind of item
 // /groups add|delete|list -> which WhatsApp chats are watched, and for #usg or #coursework
 // /help             -> lists all of these
@@ -29,9 +30,13 @@ import { addCourse, addEvent, addFound, addResource, addTask, courseText, course
 import { db } from './db.js';
 import { calendarText, fmt, setSetting, setting, tag } from './brightspace.js';
 import { addHabit, deleteHabit, editHabit, habitNames, habitsList, logHabit, viewHabit } from './habits.js';
+import { addSpend, deleteSpend, editSpend, listSpending, spendChoices, SPEND_TYPES, spendingView, undoSpend } from './spending.js';
 
 const QR_WAIT_MIN = 3; // give up showing QR codes after this long
 
+// day/week/month/year option shared by /spend list and /spending view
+const RANGE = (o) => o.setName('range').setDescription('Default month')
+  .addChoices({ name: 'day', value: 'day' }, { name: 'week', value: 'week' }, { name: 'month', value: 'month' }, { name: 'year', value: 'year' });
 const TYPES = { exams: 'exam', assignments: 'assignment', quizzes: 'quiz', projects: 'project', task: 'task', event: 'event' };
 const COMMANDS = [
   new SlashCommandBuilder()
@@ -78,6 +83,9 @@ const COMMANDS = [
     .addStringOption((o) => o.setName('state').setDescription('on or off (leave empty to flip)')
       .addChoices({ name: 'on', value: 'on' }, { name: 'off', value: 'off' })),
   habitCommand(),
+  spendCommand(),
+  new SlashCommandBuilder().setName('spending').setDescription('See what you spent')
+    .addSubcommand((s) => s.setName('view').setDescription('Totals, need vs want, by type, and a heatmap').addStringOption(RANGE)),
   ...Object.entries(TYPES).map(([name, type]) => typeCommand(name, type)),
   new SlashCommandBuilder().setName('groups').setDescription('Choose which WhatsApp chats are watched')
     .addSubcommand((s) => s.setName('add').setDescription('Watch a group chat for #usg (default) or #coursework; re-add to move it')
@@ -87,6 +95,10 @@ const COMMANDS = [
     .addSubcommand((s) => s.setName('delete').setDescription('Stop watching a chat')
       .addStringOption((o) => o.setName('name').setDescription('Start typing it').setRequired(true).setAutocomplete(true)))
     .addSubcommand((s) => s.setName('list').setDescription('Show watched chats')),
+  new SlashCommandBuilder().setName('channel').setDescription('Make THIS channel the only place (besides #everything) for /spend or /habit')
+    .addStringOption((o) => o.setName('area').setDescription('Which commands live here').setRequired(true)
+      .addChoices({ name: 'spending (/spend, /spending)', value: 'spending' }, { name: 'habits (/habit)', value: 'habits' }))
+    .addBooleanOption((o) => o.setName('clear').setDescription('Remove the limit instead (run it anywhere)')),
   new SlashCommandBuilder().setName('help').setDescription('List all commands'),
   new SlashCommandBuilder().setName('scan').setDescription('Find assignments/exams in a saved resource and add the ones you pick')
     .addStringOption((o) => o.setName('resource').setDescription('Start typing its name').setRequired(true).setAutocomplete(true)),
@@ -99,8 +111,15 @@ export function helpText() {
     const subs = (c.options ?? []).filter((o) => o.type === 1); // subcommands, e.g. /exams add
     if (!subs.length) return `**/${c.name}**${opts(c.options)} — ${c.description}`;
     return `**/${c.name}** — ${c.description}\n` + subs.map((s) => `  • \`${s.name}\`${opts(s.options)} — ${s.description}`).join('\n');
-  }).join('\n') + AUTOMATIC;
+  }).join('\n') + CHANNELS() + AUTOMATIC;
 }
+
+// Which commands are locked to which channel (HOME), shown in /help
+const CHANNELS = () => '\n\n**Channels** (these also work in #everything; set #spending/#habits with `/channel`)\n' +
+  Object.entries(HOME).map(([area, cmds]) => {
+    const ch = homeOf(area);
+    return `• ${cmds.map((c) => `/${c}`).join(' ')} → ${ch ? `<#${ch}>` : `any channel (#${area} not set)`}`;
+  }).join('\n');
 
 // What the bot does on its own (not commands), shown at the end of /help
 const AUTOMATIC = `
@@ -224,6 +243,30 @@ async function onScanButton(i) {
   return i.followUp({ content: `✅ Added ${added.length}:\n${added.map((it) => `• ${fmt(it.due)}: **${it.title}** (${it.course})`).join('\n')}`.slice(0, 2000), allowedMentions: { parse: [] } });
 }
 
+function spendCommand() {
+  const type = (o) => o.setName('type').setDescription('Category')
+    .addChoices(...Object.entries(SPEND_TYPES).map(([t, e]) => ({ name: `${e} ${t}`, value: t })));
+  const need = (o) => o.setName('need').setDescription('Need or want').addChoices({ name: 'need', value: 'need' }, { name: 'want', value: 'want' });
+  const pick = (o) => o.setName('purchase').setDescription('Start typing the item').setRequired(true).setAutocomplete(true);
+  return new SlashCommandBuilder().setName('spend').setDescription('Log what you spent')
+    .addSubcommand((s) => s.setName('add').setDescription('Log a purchase')
+      .addStringOption((o) => o.setName('item').setDescription('What you bought').setRequired(true))
+      .addNumberOption((o) => o.setName('price').setDescription('In dollars, e.g. 4.50').setRequired(true).setMinValue(0.01))
+      .addStringOption((o) => type(o).setRequired(true))
+      .addStringOption((o) => need(o).setRequired(true))
+      .addStringOption((o) => o.setName('date').setDescription('Another day: 12/4 (default today)')))
+    .addSubcommand((s) => s.setName('list').setDescription('Every purchase in a range').addStringOption(RANGE))
+    .addSubcommand((s) => s.setName('edit').setDescription('Change a purchase (fill in only what changes)')
+      .addStringOption(pick)
+      .addStringOption((o) => o.setName('item').setDescription('New name'))
+      .addNumberOption((o) => o.setName('price').setDescription('New price').setMinValue(0.01))
+      .addStringOption(type)
+      .addStringOption(need)
+      .addStringOption((o) => o.setName('date').setDescription('New day: 12/4')))
+    .addSubcommand((s) => s.setName('delete').setDescription('Delete a purchase').addStringOption(pick))
+    .addSubcommand((s) => s.setName('undo').setDescription('Remove the last purchase you logged'));
+}
+
 function habitCommand() {
   const pick = (o) => o.setName('habit').setDescription('Start typing its name').setRequired(true).setAutocomplete(true);
   return new SlashCommandBuilder().setName('habit').setDescription('Track daily habits')
@@ -286,6 +329,22 @@ function resourceCommand() {
 }
 
 // Which data a channel is about: #usg = WhatsApp, #coursework = school, anywhere else = both
+// Commands that only run in their own channel (and #everything). Anything not listed runs anywhere.
+// spending/habits channels are set with /channel (stored in settings); usg/coursework come from .env.
+// A channel that isn't set = no limit.
+const HOME = {
+  spending: ['spend', 'spending'],
+  habits: ['habit'],
+  coursework: ['exams', 'assignments', 'quizzes', 'projects', 'courses', 'course', 'scan', 'resource'],
+  usg: ['groups'],
+};
+const homeOf = (area) => ({ coursework: process.env.DISCORD_CHANNEL_SCHOOL, usg: process.env.DISCORD_CHANNEL_WHATSAPP }[area] ?? setting(`channel_${area}`));
+export function wrongChannel(command, channelId, home = homeOf, everything = process.env.DISCORD_CHANNEL_ID) {
+  const area = Object.keys(HOME).find((k) => HOME[k].includes(command));
+  const ch = area && home(area);
+  return ch && channelId !== ch && channelId !== everything ? ch : null;
+}
+
 const scopeOf = (channelId) =>
   channelId === process.env.DISCORD_CHANNEL_WHATSAPP ? 'whatsapp' : channelId === process.env.DISCORD_CHANNEL_SCHOOL ? 'school' : 'all';
 
@@ -391,6 +450,7 @@ export function startDiscordBot() {
         const all = i.options.getSubcommand() === 'view' ? [{ name: '⭐ All habits', value: '*' }] : [];
         return i.respond([...all, ...habitNames(i.options.getFocused()).map((n) => ({ name: n, value: n }))].slice(0, 25)).catch(console.error);
       }
+      if (i.commandName === 'spend') return i.respond(spendChoices(i.options.getFocused())).catch(console.error);
       if (i.commandName === 'course' || i.commandName === 'courses' || i.options.getFocused(true).name === 'course') {
         const listed = (c) => i.commandName === 'course' || c.name; // /courses edit|remove, /assignments etc.: only your listed ones
         return i.respond(findCourses(i.options.getFocused()).filter(listed).slice(0, 25)
@@ -409,6 +469,8 @@ export function startDiscordBot() {
     if (i.user.id !== ownerId) {
       return i.reply({ content: '⛔ Not allowed.', flags: MessageFlags.Ephemeral });
     }
+    const home = wrongChannel(i.commandName, i.channelId);
+    if (home) return i.reply({ content: `⛔ Use \`/${i.commandName}\` in <#${home}>.`, flags: MessageFlags.Ephemeral }).catch(console.error);
     // Discord wants an answer within 3s; real work takes longer, so show "thinking..." first.
     // Normal (not ephemeral) replies, so they stay in the channel.
     await i.deferReply();
@@ -485,6 +547,29 @@ export function startDiscordBot() {
         await i.editReply({ content: first, allowedMentions: { parse: [] } });
         for (const part of rest) await i.followUp({ content: part, allowedMentions: { parse: [] } });
         return;
+      }
+
+      if (i.commandName === 'spend' || i.commandName === 'spending') {
+        const opt = Object.fromEntries((i.options.data[0].options ?? []).map((o) => [o.name, o.value]));
+        const reply = {
+          add: () => addSpend(opt),
+          list: () => listSpending(opt.range),
+          edit: () => editSpend(opt.purchase, opt),
+          delete: () => deleteSpend(opt.purchase),
+          undo: () => undoSpend(),
+          view: () => spendingView(opt.range),
+        }[i.options.getSubcommand()]();
+        const [first, ...rest] = chunk(reply); // a year's list can pass 2000 chars
+        await i.editReply({ content: first, allowedMentions: { parse: [] } });
+        for (const part of rest) await i.followUp({ content: part, allowedMentions: { parse: [] } });
+        return;
+      }
+
+      if (i.commandName === 'channel') {
+        const area = i.options.getString('area');
+        const clear = i.options.getBoolean('clear');
+        setSetting(`channel_${area}`, clear ? null : i.channelId);
+        return await i.editReply(clear ? `🔓 ${area} commands work in any channel again.` : `📌 ${area} commands now only work here (and in #everything).`);
       }
 
       if (i.commandName === 'groups') {

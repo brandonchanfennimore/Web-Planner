@@ -71,14 +71,20 @@ export function streak(h, now = new Date()) {
   return n;
 }
 
-// GitHub-style: columns = weeks, rows = Sun..Sat, shade = share of the daily goal.
+// Grids shared with spending.js. c = {'YYYY-MM-DD': value}; a day at `full` or more is the darkest shade.
 const SHADES = ['·', '░', '▒', '▓', '█'];
-const shade = (n, goal) => SHADES[n ? Math.min(4, Math.ceil((n / goal) * 4)) : 0];
+const shade = (n, full) => SHADES[n > 0 ? Math.min(4, Math.ceil((n / full) * 4)) : 0];
 const header = (h, now) => `📊 **${h.name}**${h.goal > 1 ? ` (goal ${h.goal}/day)` : ''} · 🔥 ${streak(h, now)} day streak`;
-export function heatmap(h, weeks = 26, now = new Date()) {
-  const c = counts(h.id);
+export { dayKey };
+
+// GitHub-style: columns = weeks, rows = Sun..Sat. Starts on yearStart(weeks, now).
+export const yearStart = (weeks, now = new Date()) => {
   const today = new Date(now); today.setHours(12, 0, 0, 0); // noon: safe from DST edges
-  const first = new Date(today.getTime() - (today.getDay() + (weeks - 1) * 7) * DAY); // Sunday, `weeks` columns back
+  return new Date(today.getTime() - (today.getDay() + (weeks - 1) * 7) * DAY);
+};
+export function yearGrid(c, full, weeks = 52, now = new Date()) {
+  const today = new Date(now); today.setHours(12, 0, 0, 0);
+  const first = yearStart(weeks, now);
   const rows = Array.from({ length: 7 }, () => '');
   let months = '';
   for (let w = 0; w < weeks; w++) {
@@ -87,15 +93,40 @@ export function heatmap(h, weeks = 26, now = new Date()) {
     if (sunday.getDate() <= 7 && months.length <= w) months = months.padEnd(w) + label; // month starts this week
     for (let r = 0; r < 7; r++) {
       const d = new Date(sunday.getTime() + r * DAY);
-      const n = c[dayKey(d)] ?? 0;
-      rows[r] += d > today ? ' ' : shade(n, h.goal);
+      rows[r] += d > today ? ' ' : shade(c[dayKey(d)] ?? 0, full);
     }
   }
   const names = ['   ', 'Mon', '   ', 'Wed', '   ', 'Fri', '   '];
-  const total = Object.values(c).reduce((a, b) => a + b, 0);
-  return `${header(h, now)} · ${total} total\n` +
-    '```\n' + `    ${months.slice(0, weeks)}\n` + rows.map((r, i) => `${names[i]} ${r}`).join('\n') +
+  return '```\n' + `    ${months.slice(0, weeks)}\n` + rows.map((r, i) => `${names[i]} ${r}`).join('\n') +
     `\n    less ${SHADES.join('')} more\n` + '```';
+}
+
+// Last 7 days, oldest first
+export const lastWeek = (now = new Date()) => Array.from({ length: 7 }, (_, i) => new Date(now.getTime() - (6 - i) * DAY));
+export function weekGrid(c, full, now = new Date()) {
+  const days = lastWeek(now);
+  return '```\n' + days.map((d) => d.toLocaleDateString('en-US', { weekday: 'short' }).slice(0, 2)).join(' ') + '\n' +
+    days.map((d) => ` ${shade(c[dayKey(d)] ?? 0, full)}`).join(' ') + '\n```';
+}
+
+// This month as a normal calendar, Su..Sa; days after today blank
+export function monthGrid(c, full, now = new Date()) {
+  const first = new Date(now.getFullYear(), now.getMonth(), 1, 12);
+  const len = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const cells = [...Array(first.getDay()).fill('  '), ...Array.from({ length: len }, (_, i) => {
+    const d = new Date(first.getFullYear(), first.getMonth(), i + 1, 12);
+    return d.getDate() > now.getDate() ? '  ' : ` ${shade(c[dayKey(d)] ?? 0, full)}`;
+  })];
+  const weeks = [];
+  for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7).join(' ').trimEnd());
+  while (weeks.length && !weeks.at(-1)) weeks.pop(); // weeks still to come
+  return '```\nSu Mo Tu We Th Fr Sa\n' + weeks.join('\n') + '\n```';
+}
+
+export function heatmap(h, weeks = 26, now = new Date()) {
+  const c = counts(h.id);
+  const total = Object.values(c).reduce((a, b) => a + b, 0);
+  return `${header(h, now)} · ${total} total\n` + yearGrid(c, h.goal, weeks, now);
 }
 
 // range: day = today's count, week = last 7 days, month = this month so far, year = last 52 weeks (GitHub)
@@ -106,26 +137,13 @@ export function view(h, range = 'month', now = new Date()) {
     return `${header(h, now)}\nToday: ${n}${h.goal > 1 ? `/${h.goal}` : ''}${n >= h.goal ? ' ✅' : ''}`;
   }
   if (range === 'week') {
-    const days = Array.from({ length: 7 }, (_, i) => new Date(now.getTime() - (6 - i) * DAY));
-    const total = days.reduce((a, d) => a + (c[dayKey(d)] ?? 0), 0);
-    return `${header(h, now)} · ${total} this week\n` + '```\n' +
-      days.map((d) => d.toLocaleDateString('en-US', { weekday: 'short' }).slice(0, 2)).join(' ') + '\n' +
-      days.map((d) => ` ${shade(c[dayKey(d)] ?? 0, h.goal)}`).join(' ') + '\n```';
+    const total = lastWeek(now).reduce((a, d) => a + (c[dayKey(d)] ?? 0), 0);
+    return `${header(h, now)} · ${total} this week\n` + weekGrid(c, h.goal, now);
   }
   if (range === 'year') return heatmap(h, 52, now);
-  // month: a normal calendar, Su..Sa, each day shaded; days after today blank
-  const first = new Date(now.getFullYear(), now.getMonth(), 1, 12);
-  const len = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  const cells = [...Array(first.getDay()).fill('  '), ...Array.from({ length: len }, (_, i) => {
-    const d = new Date(first.getFullYear(), first.getMonth(), i + 1, 12);
-    return d.getDate() > now.getDate() ? '  ' : ` ${shade(c[dayKey(d)] ?? 0, h.goal)}`;
-  })];
-  const weeks = [];
-  for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7).join(' ').trimEnd());
-  while (weeks.length && !weeks.at(-1)) weeks.pop(); // weeks still to come
-  const total = Object.entries(c).filter(([d]) => d.startsWith(dayKey(first).slice(0, 7))).reduce((a, [, n]) => a + n, 0);
-  return `${header(h, now)} · ${total} in ${first.toLocaleDateString('en-US', { month: 'long' })}\n` +
-    '```\nSu Mo Tu We Th Fr Sa\n' + weeks.join('\n') + '\n```';
+  const month = dayKey(now).slice(0, 7);
+  const total = Object.entries(c).filter(([d]) => d.startsWith(month)).reduce((a, [, n]) => a + n, 0);
+  return `${header(h, now)} · ${total} in ${now.toLocaleDateString('en-US', { month: 'long' })}\n` + monthGrid(c, h.goal, now);
 }
 
 // name '*' or empty = every habit, one after another
