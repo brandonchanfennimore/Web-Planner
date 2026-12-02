@@ -235,8 +235,9 @@ function habitCommand() {
       .addIntegerOption((o) => o.setName('amount').setDescription('How many (negative to undo)'))
       .addStringOption((o) => o.setName('date').setDescription('Another day: 12/4 (default today)')))
     .addSubcommand((s) => s.setName('view').setDescription('GitHub-style history')
-      .addStringOption(pick)
-      .addIntegerOption((o) => o.setName('weeks').setDescription('How far back (default 26)').setMinValue(4).setMaxValue(52)))
+      .addStringOption((o) => o.setName('habit').setDescription('Start typing its name, or pick "All habits" (default all)').setAutocomplete(true))
+      .addStringOption((o) => o.setName('range').setDescription('How far back (default month)')
+        .addChoices({ name: 'day', value: 'day' }, { name: 'week', value: 'week' }, { name: 'month', value: 'month' }, { name: 'year', value: 'year' })))
     .addSubcommand((s) => s.setName('list').setDescription('All habits: today, streak, last 7 days'))
     .addSubcommand((s) => s.setName('edit').setDescription('Rename or change the goal')
       .addStringOption(pick)
@@ -386,7 +387,10 @@ export function startDiscordBot() {
         const pool = i.options.getSubcommand() === 'add' ? (wa.groupNames ?? []) : groups();
         return i.respond(pool.filter((g) => g.toLowerCase().includes(q)).slice(0, 25).map((g) => ({ name: g.slice(0, 100), value: g }))).catch(console.error);
       }
-      if (i.commandName === 'habit') return i.respond(habitNames(i.options.getFocused()).map((n) => ({ name: n, value: n }))).catch(console.error);
+      if (i.commandName === 'habit') {
+        const all = i.options.getSubcommand() === 'view' ? [{ name: '⭐ All habits', value: '*' }] : [];
+        return i.respond([...all, ...habitNames(i.options.getFocused()).map((n) => ({ name: n, value: n }))].slice(0, 25)).catch(console.error);
+      }
       if (i.commandName === 'course' || i.commandName === 'courses' || i.options.getFocused(true).name === 'course') {
         const listed = (c) => i.commandName === 'course' || c.name; // /courses edit|remove, /assignments etc.: only your listed ones
         return i.respond(findCourses(i.options.getFocused()).filter(listed).slice(0, 25)
@@ -472,12 +476,15 @@ export function startDiscordBot() {
         const reply = {
           add: () => addHabit(opt),
           log: () => logHabit(opt.habit, opt),
-          view: () => viewHabit(opt.habit, opt.weeks),
+          view: () => viewHabit(opt.habit, opt.range),
           list: () => habitsList(),
           edit: () => editHabit(opt.habit, opt),
           delete: () => deleteHabit(opt.habit),
         }[sub]();
-        return await i.editReply({ content: reply, allowedMentions: { parse: [] } });
+        const [first, ...rest] = chunk(reply); // all habits x year can pass 2000 chars
+        await i.editReply({ content: first, allowedMentions: { parse: [] } });
+        for (const part of rest) await i.followUp({ content: part, allowedMentions: { parse: [] } });
+        return;
       }
 
       if (i.commandName === 'groups') {

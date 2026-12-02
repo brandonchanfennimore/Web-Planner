@@ -73,6 +73,8 @@ export function streak(h, now = new Date()) {
 
 // GitHub-style: columns = weeks, rows = Sun..Sat, shade = share of the daily goal.
 const SHADES = ['·', '░', '▒', '▓', '█'];
+const shade = (n, goal) => SHADES[n ? Math.min(4, Math.ceil((n / goal) * 4)) : 0];
+const header = (h, now) => `📊 **${h.name}**${h.goal > 1 ? ` (goal ${h.goal}/day)` : ''} · 🔥 ${streak(h, now)} day streak`;
 export function heatmap(h, weeks = 26, now = new Date()) {
   const c = counts(h.id);
   const today = new Date(now); today.setHours(12, 0, 0, 0); // noon: safe from DST edges
@@ -86,17 +88,52 @@ export function heatmap(h, weeks = 26, now = new Date()) {
     for (let r = 0; r < 7; r++) {
       const d = new Date(sunday.getTime() + r * DAY);
       const n = c[dayKey(d)] ?? 0;
-      rows[r] += d > today ? ' ' : SHADES[n ? Math.min(4, Math.ceil((n / h.goal) * 4)) : 0];
+      rows[r] += d > today ? ' ' : shade(n, h.goal);
     }
   }
   const names = ['   ', 'Mon', '   ', 'Wed', '   ', 'Fri', '   '];
   const total = Object.values(c).reduce((a, b) => a + b, 0);
-  return `📊 **${h.name}**${h.goal > 1 ? ` (goal ${h.goal}/day)` : ''} · 🔥 ${streak(h, now)} day streak · ${total} total\n` +
+  return `${header(h, now)} · ${total} total\n` +
     '```\n' + `    ${months.slice(0, weeks)}\n` + rows.map((r, i) => `${names[i]} ${r}`).join('\n') +
     `\n    less ${SHADES.join('')} more\n` + '```';
 }
 
-export const viewHabit = (name, weeks = 26) => heatmap(need(name), weeks);
+// range: day = today's count, week = last 7 days, month = this month so far, year = last 52 weeks (GitHub)
+export function view(h, range = 'month', now = new Date()) {
+  const c = counts(h.id);
+  if (range === 'day') {
+    const n = c[dayKey(now)] ?? 0;
+    return `${header(h, now)}\nToday: ${n}${h.goal > 1 ? `/${h.goal}` : ''}${n >= h.goal ? ' ✅' : ''}`;
+  }
+  if (range === 'week') {
+    const days = Array.from({ length: 7 }, (_, i) => new Date(now.getTime() - (6 - i) * DAY));
+    const total = days.reduce((a, d) => a + (c[dayKey(d)] ?? 0), 0);
+    return `${header(h, now)} · ${total} this week\n` + '```\n' +
+      days.map((d) => d.toLocaleDateString('en-US', { weekday: 'short' }).slice(0, 2)).join(' ') + '\n' +
+      days.map((d) => ` ${shade(c[dayKey(d)] ?? 0, h.goal)}`).join(' ') + '\n```';
+  }
+  if (range === 'year') return heatmap(h, 52, now);
+  // month: a normal calendar, Su..Sa, each day shaded; days after today blank
+  const first = new Date(now.getFullYear(), now.getMonth(), 1, 12);
+  const len = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const cells = [...Array(first.getDay()).fill('  '), ...Array.from({ length: len }, (_, i) => {
+    const d = new Date(first.getFullYear(), first.getMonth(), i + 1, 12);
+    return d.getDate() > now.getDate() ? '  ' : ` ${shade(c[dayKey(d)] ?? 0, h.goal)}`;
+  })];
+  const weeks = [];
+  for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7).join(' ').trimEnd());
+  while (weeks.length && !weeks.at(-1)) weeks.pop(); // weeks still to come
+  const total = Object.entries(c).filter(([d]) => d.startsWith(dayKey(first).slice(0, 7))).reduce((a, [, n]) => a + n, 0);
+  return `${header(h, now)} · ${total} in ${first.toLocaleDateString('en-US', { month: 'long' })}\n` +
+    '```\nSu Mo Tu We Th Fr Sa\n' + weeks.join('\n') + '\n```';
+}
+
+// name '*' or empty = every habit, one after another
+export function viewHabit(name, range = 'month') {
+  if (name && name !== '*') return view(need(name), range);
+  const all = db.prepare('SELECT * FROM habits ORDER BY name').all();
+  return all.length ? all.map((h) => view(h, range)).join('\n') : 'No habits yet. Add one with `/habit add`.';
+}
 
 export function habitsList(now = new Date()) {
   const all = db.prepare('SELECT * FROM habits ORDER BY name').all();
@@ -113,21 +150,28 @@ export function habitsList(now = new Date()) {
 if (import.meta.main) {
   const assert = (await import('node:assert')).strict;
   const name = `__test_${Date.now()}`;
-  addHabit({ name, goal: 2 });
-  logHabit(name, { amount: 2 });                       // today: goal met
-  logHabit(name, { amount: 1, date: dayKey(new Date(Date.now() - DAY)) }); // yesterday: 1/2, not met
-  assert.equal(streak(find(name)), 1);
-  logHabit(name, { amount: 1, date: dayKey(new Date(Date.now() - DAY)) });
-  assert.equal(streak(find(name)), 2);
-  const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
-  logHabit(name, { amount: 1, date: md(new Date(Date.now() - 3 * DAY)) }); // no year: must land 3 days ago, not next year
-  assert.equal(counts(find(name).id)[dayKey(new Date(Date.now() - 3 * DAY))], 1);
-  logHabit(name, { amount: -5 });                       // can't go below 0
-  assert.equal(counts(find(name).id)[dayKey(new Date())], 0);
-  const map = heatmap(find(name), 26);
-  console.log(map);
-  assert.equal(map.split('\n').filter((l) => /^(   |Mon|Wed|Fri) [·░▒▓█ ]{26}$/.test(l)).length, 7);
-  deleteHabit(name);
+  try {
+    addHabit({ name, goal: 2 });
+    logHabit(name, { amount: 2 });                       // today: goal met
+    logHabit(name, { amount: 1, date: dayKey(new Date(Date.now() - DAY)) }); // yesterday: 1/2, not met
+    assert.equal(streak(find(name)), 1);
+    logHabit(name, { amount: 1, date: dayKey(new Date(Date.now() - DAY)) });
+    assert.equal(streak(find(name)), 2);
+    const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
+    logHabit(name, { amount: 1, date: md(new Date(Date.now() - 3 * DAY)) }); // no year: must land 3 days ago, not next year
+    assert.equal(counts(find(name).id)[dayKey(new Date(Date.now() - 3 * DAY))], 1);
+    logHabit(name, { amount: -5 });                       // can't go below 0
+    assert.equal(counts(find(name).id)[dayKey(new Date())], 0);
+    for (const r of ['day', 'week', 'month', 'year']) assert.match(view(find(name), r), /streak/);
+    assert.match(view(find(name), 'week'), /\n( +[·░▒▓█]){7}\n/);
+    assert.match(view(find(name), 'month'), /Su Mo Tu We Th Fr Sa\n/);
+    assert.match(viewHabit('*', 'day'), new RegExp(name));
+    const map = heatmap(find(name), 26);
+    console.log(map);
+    assert.equal(map.split('\n').filter((l) => /^(   |Mon|Wed|Fri) [·░▒▓█ ]{26}$/.test(l)).length, 7);
+  } finally {
+    deleteHabit(name);
+  }
   assert.equal(find(name), undefined);
   console.log('habits ok');
 }
