@@ -62,6 +62,7 @@ export function groupsCommand(sub, name = '', channel = 'usg') {
     const moved = map[name];
     map[name] = channel;
     save();
+    if (!moved) wa.backfillGroup?.(name);
     return `👀 ${moved ? 'Moved' : 'Now watching'} **${name}** → #${channel}.${real ? '' : " WhatsApp isn't connected, so I couldn't check the name is exact."}`;
   }
   if (!map[name]) return `⚠️ Not watching "${name}".`;
@@ -202,6 +203,12 @@ export async function stopWhatsApp() {
   if (old) await old.destroy().catch((err) => console.error('WhatsApp close failed:', err.message));
 }
 
+// /stop: close WhatsApp and show it as paused until /start or a restart
+export async function pauseWhatsApp() {
+  await stopWhatsApp();
+  setStatus('paused');
+}
+
 // fresh: delete the saved login first (forces a new QR). quiet: don't post "needs linking"
 // to Discord (used when /connect started this and is already showing the QR).
 // attempt: start-up retries (page loaded too slowly)
@@ -263,6 +270,7 @@ export async function connectWhatsApp({ fresh = false, quiet = false, attempt = 
     const watched = groups();
     const names = chats.map((c) => c.name);
     wa.groupNames = names; // for /groups add
+    wa.backfillGroup = (name) => backfill(chats.filter((c) => c.name === name)); // /groups add loads history right away
     backfill(chats.filter((c) => watched.includes(c.name)));
     console.log('All your groups:\n  ' + names.join('\n  '));
     const missing = watched.filter((g) => !names.includes(g));

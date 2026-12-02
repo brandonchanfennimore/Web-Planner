@@ -9,6 +9,7 @@
 // /course <course>  -> everything upcoming for one course (cs235, 235, "software design")
 // /courses list|add|edit|remove -> manage your course list
 // /update           -> git pull the newest code from GitHub, then restart
+// /restart          -> restart the whole bot; /stop, /start -> pause or resume WhatsApp watching (Discord stays on)
 // /visualize [on|off] -> show a month grid above /calendar week|month (no option = flip)
 // /habit add|log|edit|delete|view|list -> daily habits with a GitHub-style heatmap
 // /exams, /assignments, /quizzes, /projects, /task, /event list|add|edit|delete -> one kind of item
@@ -21,7 +22,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { summarizeSince, wa, connectWhatsApp, groups, groupsCommand } from './whatsapp.js';
+import { summarizeSince, wa, connectWhatsApp, groups, groupsCommand, pauseWhatsApp } from './whatsapp.js';
 import { chunk, notify } from './notify.js';
 import { ask } from './ask.js';
 import { addCourse, addEvent, addFound, addResource, addTask, courseText, coursesListText, editCourse, removeCourse, refreshResource, abandonItem, deleteItem, editItem, findCourses, findItems, finishItem, listEvents, listTasks, scanResource } from './add.js';
@@ -69,6 +70,10 @@ const COMMANDS = [
     .addSubcommand((s) => s.setName('remove').setDescription('Remove a course (its tasks stay)')
       .addStringOption((o) => o.setName('course').setDescription('Start typing it').setRequired(true).setAutocomplete(true))),
   new SlashCommandBuilder().setName('update').setDescription('Pull the newest code from GitHub and restart'),
+  new SlashCommandBuilder().setName('restart').setDescription('Restart the whole bot (back in ~20s)'),
+  // The bot can't start itself once fully off, so /stop only pauses WhatsApp; Discord stays on to hear /start.
+  new SlashCommandBuilder().setName('stop').setDescription('Pause WhatsApp watching: no alerts, no new messages saved'),
+  new SlashCommandBuilder().setName('start').setDescription('Resume WhatsApp watching after /stop'),
   new SlashCommandBuilder().setName('visualize').setDescription('Show a calendar grid in /calendar week and month')
     .addStringOption((o) => o.setName('state').setDescription('on or off (leave empty to flip)')
       .addChoices({ name: 'on', value: 'on' }, { name: 'off', value: 'off' })),
@@ -346,6 +351,7 @@ export function startDiscordBot() {
     qr: '🟠 WhatsApp Needs QR',
     stuck: '🔴 WhatsApp Disconnected',
     disconnected: '🔴 WhatsApp Disconnected',
+    paused: '⏸️ WhatsApp Paused',
   };
   let wanted;
   let renaming = false;
@@ -425,6 +431,20 @@ export function startDiscordBot() {
       }
 
       if (i.commandName === 'update') return await update(i);
+      if (i.commandName === 'restart') {
+        writeFileSync(PENDING, i.channelId); // "Back online" gets posted here
+        await i.editReply('🔄 Restarting… back in ~20s.');
+        return process.kill(process.pid, 'SIGTERM'); // shutdown handler closes WhatsApp cleanly; systemd starts it again
+      }
+      if (i.commandName === 'stop') {
+        await pauseWhatsApp();
+        return await i.editReply('⏸️ WhatsApp paused. Use `/start` to resume (a `/restart` also resumes it).');
+      }
+      if (i.commandName === 'start') {
+        if (wa.client) return await i.editReply('✅ WhatsApp is already running.');
+        connectWhatsApp();
+        return await i.editReply('▶️ Starting WhatsApp… the status channel shows when it\'s connected.');
+      }
       if (i.commandName === 'courses') {
         const sub = i.options.getSubcommand();
         const opt = Object.fromEntries((i.options.data[0].options ?? []).map((o) => [o.name, o.value]));
