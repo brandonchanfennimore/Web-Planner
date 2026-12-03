@@ -85,12 +85,12 @@ export async function ask(question, scope, channel = 'cli') {
 
   const res = await new Anthropic().messages.create({
     model: 'claude-sonnet-5-5',
-    max_tokens: 1500,
+    max_tokens: 8000, // thinking counts toward this; 1500 left empty or cut-off answers
     system,
     messages: [...history.flatMap((h) => [{ role: 'user', content: h.question }, { role: 'assistant', content: h.answer }]),
       { role: 'user', content: question }],
   });
-  const answer = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim() || 'No answer.';
+  const answer = res.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim() || `No answer (stop reason: ${res.stop_reason}).`;
   db.prepare('INSERT INTO asks (channel, question, answer) VALUES (?, ?, ?)').run(channel, question, answer);
   return answer;
 }

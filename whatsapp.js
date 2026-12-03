@@ -95,6 +95,7 @@ export function myPart(text, mine) {
   let keep = false;
   const out = text.split('\n').filter((line) => {
     if (/@\S/.test(line)) keep = mine(line);
+    else if (/^\s*-{3,}\s*$/.test(line)) keep = false; // a ----- divider ends a section
     return keep;
   });
   return out.join('\n').trim() || text;
@@ -148,8 +149,9 @@ async function saveMessage(msg, chatName, { backfill = false } = {}) {
     let text = body; // the full message is still saved for digests and /ask
     if (msg.mentionedIds?.length > 1) {
       const tokens = await myTokens(msg);
-      // a real @ of me wins; the name keyword only counts if no @ token found (so "@Brandon M" isn't me)
-      text = myPart(body, (line) => tokens.length ? tokens.some((t) => line.includes(t)) : !!matchKeyword(line, keywords()));
+      // a real @ of me wins; the name keyword only counts if no line has my @ token (so "@Brandon M" isn't me)
+      text = myPart(body, (line) => tokens.some((t) => line.includes(t)));
+      if (text === body) text = myPart(body, (line) => !!matchKeyword(line, keywords()));
     }
     // WhatsApp stores @'s as numbers ("@15551234567"); show names instead
     for (const c of await msg.getMentions().catch(() => [])) {
@@ -432,7 +434,7 @@ export async function dailyDigest(classPoints = [], now = new Date()) {
   const usg = db.prepare('SELECT for_you FROM wa_digests WHERE created_at >= ?').all(since).flatMap((d) => JSON.parse(d.for_you));
   const text = `🌅 **Daily digest, ${now.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}**\n\n` +
     `**For you from the chats** (last 24h)\n${forYouText([...usg, ...classPoints])}\n\n${calendarText('week', 'all', now)}`;
-  await alert('daily', 'daily', text, true);
+  await alert('calendar', 'daily', text, true); // #everything
   return usg.length + classPoints.length;
 }
 
