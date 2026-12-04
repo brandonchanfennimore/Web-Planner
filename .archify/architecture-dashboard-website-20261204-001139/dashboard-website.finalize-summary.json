@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/home/brand/projects/dashboard/.archify/architecture-dashboard-website-20261204-001139/candidate.json",
+    "sha256": "4be1e93e13a9fa69402146b622abf8fd41cacb2952992d7f0d29ee95e6668a62",
+    "bytes": 3608
+  },
+  "artifact": {
+    "path": "/home/brand/projects/dashboard/.archify/architecture-dashboard-website-20261204-001139/dashboard-website.html",
+    "sha256": "86b31160e4df6caed6db8462f84a1f34b3d1e5c5c7bb45b31018dab2016b524e",
+    "bytes": 957894
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/home/brand/projects/dashboard/.archify/architecture-dashboard-website-20261204-001139/dashboard-website.finalize.json",
+    "summaryReceipt": "/home/brand/projects/dashboard/.archify/architecture-dashboard-website-20261204-001139/dashboard-website.finalize-summary.json",
+    "browserCheckReceipt": "/home/brand/projects/dashboard/.archify/architecture-dashboard-website-20261204-001139/dashboard-website.browser-check.json"
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.4",
+    "availableVersion": "3.3.4",
+    "releaseNotes": null,
+    "checkedAt": "2026-12-04T05:11:55.667Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 15273,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "resolvedCrossovers": 4
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [
+        {
+          "left": {
+            "id": "rewrite",
+            "from": "vercel",
+            "to": "funnel",
+            "label": "/api/* rewrite",
+            "collectionIndex": 1,
+            "artifactIndex": 2
+          },
+          "right": {
+            "id": "web-db",
+            "from": "web",
+            "to": "db",
+            "label": "read + write",
+            "collectionIndex": 3,
+            "artifactIndex": 4
+          },
+          "point": [
+            393.9,
+            384
+          ]
+        },
+        {
+          "left": {
+            "id": "web-post",
+            "from": "web",
+            "to": "discord",
+            "label": "post ask answer",
+            "collectionIndex": 5,
+            "artifactIndex": 6
+          },
+          "right": {
+            "id": "school-in",
+            "from": "school",
+            "to": "timers",
+            "label": "every 3h",
+            "collectionIndex": 11,
+            "artifactIndex": 12
+          },
+          "point": [
+            293.075,
+            1012
+          ]
+        },
+        {
+          "left": {
+            "id": "web-post",
+            "from": "web",
+            "to": "discord",
+            "label": "post ask answer",
+            "collectionIndex": 5,
+            "artifactIndex": 6
+          },
+          "right": {
+            "id": "timers-ai",
+            "from": "timers",
+            "to": "claude",
+            "label": "summarize",
+            "collectionIndex": 13,
+            "artifactIndex": 14
+          },
+          "point": [
+            636.3,
+            930
+          ]
+        },
+        {
+          "left": {
+            "id": "cmds",
+            "from": "discord",
+            "to": "bot",
+            "label": "slash commands",
+            "collectionIndex": 6,
+            "artifactIndex": 7
+          },
+          "right": {
+            "id": "wa-in",
+            "from": "whatsapp",
+            "to": "wa",
+            "label": "messages",
+            "collectionIndex": 8,
+            "artifactIndex": 9
+          },
+          "point": [
+            69,
+            774
+          ]
+        }
+      ],
+      "detours": [],
+      "truncated": false
+    },
+    "hints": [
+      "vercel → funnel crosses web → db: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "web → discord crosses school → timers: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "web → discord crosses timers → claude: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "discord → bot crosses whatsapp → wa: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor."
+    ],
+    "repair": "Trace these relationships at the desktop viewport. For Architecture, use references/architecture-layout-repair.md: reflow a blocked main path or tangled connected scene, and repair an isolated defect locally only when the surrounding composition is accepted. Preserve all semantic content and user-fixed geometry. Rerun finalize once after the edit."
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "37eb730b-ba2a-41c3-85c9-d34ef5204b28",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/home/brand/projects/dashboard/.archify/architecture-dashboard-website-20261204-001139/candidate.json",
+  "output": "/home/brand/projects/dashboard/.archify/architecture-dashboard-website-20261204-001139/dashboard-website.html",
+  "specification": {
+    "sha256": "95f0453ad200acc16eb1d26c3cab91e465c989759b1aeb94ba15a55d98e7974b",
+    "bytes": 5821
+  },
+  "artifact": {
+    "sha256": "1a50478dd5c7559ba708ebc4061a2c2bb88e2b248e64b49e091378be5dfc031c",
+    "bytes": 957334
+  }
+}

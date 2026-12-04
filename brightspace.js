@@ -170,20 +170,6 @@ export function groupByDay(rows) {
     .join('\n');
 }
 
-// 8 AM digest to #coursework: everything due today, then the next 2 weeks.
-// Sends once per day; if the bot was down at 8, sends as soon as it's back.
-export async function morningDigest(now = new Date()) {
-  const midnight = new Date(now).setHours(0, 0, 0, 0); // local midnight (TZ from .env)
-  const iso = (ms) => new Date(ms).toISOString();
-  if (now.getHours() < 8) return 'too early';
-  const sent = db.prepare("SELECT 1 FROM alerts WHERE kind = 'morning' AND created_at >= ?").get(iso(midnight));
-  if (sent) return 'already sent';
-
-  await alert('brightspace', 'morning',
-    `☀️ **Good morning! ${now.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}**\n\n` + dueText(now));
-  return 'sent';
-}
-
 // Test: npm run check:brightspace
 if (import.meta.main) {
   const assert = (await import('node:assert')).strict;

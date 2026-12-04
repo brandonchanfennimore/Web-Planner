@@ -1,0 +1,329 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Planned dashboard website",
+    "output": ".archify/architecture-dashboard-website-20261204-001139/dashboard-website.html",
+    "quality_profile": "showcase",
+    "locale": "en"
+  },
+  "components": [
+    {
+      "id": "you",
+      "type": "external",
+      "label": "You",
+      "sublabel": "browser or phone",
+      "pos": [
+        40,
+        40
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "vercel",
+      "type": "frontend",
+      "label": "Vercel site",
+      "sublabel": "React + Vite, web/",
+      "tag": "NEW",
+      "pos": [
+        250,
+        40
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "funnel",
+      "type": "security",
+      "label": "Tailscale Funnel",
+      "sublabel": "public HTTPS to :8787",
+      "pos": [
+        480,
+        40
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "web",
+      "type": "backend",
+      "label": "web.js API",
+      "sublabel": "password + /api routes",
+      "tag": "NEW",
+      "pos": [
+        700,
+        40
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "bot",
+      "type": "backend",
+      "label": "Discord bot",
+      "sublabel": "slash commands",
+      "pos": [
+        480,
+        220
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "wa",
+      "type": "backend",
+      "label": "WhatsApp watcher",
+      "sublabel": "hidden Chrome",
+      "pos": [
+        700,
+        400
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "timers",
+      "type": "backend",
+      "label": "Timers",
+      "sublabel": "digests, school checks",
+      "pos": [
+        940,
+        220
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "db",
+      "type": "database",
+      "label": "data.db",
+      "sublabel": "SQLite",
+      "pos": [
+        700,
+        220
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "claude",
+      "type": "external",
+      "label": "Claude API",
+      "sublabel": "/ask + summaries",
+      "pos": [
+        1180,
+        40
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "discord",
+      "type": "external",
+      "label": "Discord",
+      "sublabel": "@ alerts, setup cmds",
+      "pos": [
+        250,
+        400
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "whatsapp",
+      "type": "external",
+      "label": "WhatsApp groups",
+      "sublabel": "USG + class chats",
+      "pos": [
+        700,
+        570
+      ],
+      "size": [
+        160,
+        64
+      ]
+    },
+    {
+      "id": "school",
+      "type": "external",
+      "label": "Brightspace + USG sheet",
+      "sublabel": "iCal / CSV",
+      "pos": [
+        1180,
+        220
+      ],
+      "size": [
+        160,
+        64
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Vercel",
+      "wraps": [
+        "vercel"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "Your PC: WSL, on 24/7, one node process",
+      "wraps": [
+        "funnel",
+        "web",
+        "bot",
+        "wa",
+        "timers",
+        "db"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "load",
+      "from": "you",
+      "to": "vercel",
+      "label": "open page",
+      "variant": "emphasis"
+    },
+    {
+      "id": "rewrite",
+      "from": "vercel",
+      "to": "funnel",
+      "label": "/api/* rewrite",
+      "variant": "emphasis"
+    },
+    {
+      "id": "forward",
+      "from": "funnel",
+      "to": "web",
+      "label": "localhost",
+      "variant": "security"
+    },
+    {
+      "id": "web-db",
+      "from": "web",
+      "to": "db",
+      "label": "read + write"
+    },
+    {
+      "id": "web-ask",
+      "from": "web",
+      "to": "claude",
+      "label": "/ask"
+    },
+    {
+      "id": "web-post",
+      "from": "web",
+      "to": "discord",
+      "label": "post ask answer",
+      "variant": "dashed"
+    },
+    {
+      "id": "cmds",
+      "from": "discord",
+      "to": "bot",
+      "label": "slash commands"
+    },
+    {
+      "id": "bot-db",
+      "from": "bot",
+      "to": "db",
+      "label": "same functions"
+    },
+    {
+      "id": "wa-in",
+      "from": "whatsapp",
+      "to": "wa",
+      "label": "messages"
+    },
+    {
+      "id": "wa-db",
+      "from": "wa",
+      "to": "db",
+      "label": "save"
+    },
+    {
+      "id": "wa-ping",
+      "from": "wa",
+      "to": "discord",
+      "label": "@ alert",
+      "variant": "emphasis"
+    },
+    {
+      "id": "school-in",
+      "from": "school",
+      "to": "timers",
+      "label": "every 3h"
+    },
+    {
+      "id": "timers-db",
+      "from": "timers",
+      "to": "db",
+      "label": "due dates"
+    },
+    {
+      "id": "timers-ai",
+      "from": "timers",
+      "to": "claude",
+      "label": "summarize"
+    },
+    {
+      "id": "timers-post",
+      "from": "timers",
+      "to": "discord",
+      "label": "digests",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "New",
+      "items": [
+        "web/: React site on Vercel",
+        "web.js: API inside the existing bot process",
+        "Tailscale Funnel: fixed public address, no domain needed"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Unchanged",
+      "items": [
+        "Discord bot and every slash command",
+        "WhatsApp watcher and @ alerts",
+        "Digests and Brightspace / USG checks"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Security",
+      "items": [
+        "Every /api call needs the password token",
+        "web.js listens on 127.0.0.1 only"
+      ]
+    }
+  ]
+}

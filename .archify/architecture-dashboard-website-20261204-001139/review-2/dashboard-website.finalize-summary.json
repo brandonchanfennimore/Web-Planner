@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/home/brand/projects/dashboard/.archify/architecture-dashboard-website-20261204-001139/candidate.json",
+    "sha256": "95f0453ad200acc16eb1d26c3cab91e465c989759b1aeb94ba15a55d98e7974b",
+    "bytes": 5821
+  },
+  "artifact": {
+    "path": "/home/brand/projects/dashboard/.archify/architecture-dashboard-website-20261204-001139/dashboard-website.html",
+    "sha256": "1a50478dd5c7559ba708ebc4061a2c2bb88e2b248e64b49e091378be5dfc031c",
+    "bytes": 957334
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/home/brand/projects/dashboard/.archify/architecture-dashboard-website-20261204-001139/review-2/dashboard-website.finalize.json",
+    "summaryReceipt": "/home/brand/projects/dashboard/.archify/architecture-dashboard-website-20261204-001139/review-2/dashboard-website.finalize-summary.json",
+    "browserCheckReceipt": "/home/brand/projects/dashboard/.archify/architecture-dashboard-website-20261204-001139/review-2/dashboard-website.browser-check.json"
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.3.4",
+    "availableVersion": "3.3.4",
+    "releaseNotes": null,
+    "checkedAt": "2026-12-04T05:11:55.667Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 2356,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "resolvedCrossovers": 1,
+      "routesOverSuggestedBends": 2
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [
+        {
+          "left": {
+            "id": "wa-db",
+            "from": "wa",
+            "to": "db",
+            "label": "save",
+            "collectionIndex": 9,
+            "artifactIndex": 10
+          },
+          "right": {
+            "id": "timers-post",
+            "from": "timers",
+            "to": "discord",
+            "label": "digests",
+            "collectionIndex": 14,
+            "artifactIndex": 15
+          },
+          "point": [
+            780,
+            342
+          ]
+        }
+      ],
+      "detours": [
+        {
+          "relationship": {
+            "id": "rewrite",
+            "from": "vercel",
+            "to": "funnel",
+            "label": "/api/* rewrite",
+            "collectionIndex": 1,
+            "artifactIndex": 2
+          },
+          "bends": 3,
+          "stretch": 1.264
+        },
+        {
+          "relationship": {
+            "id": "bot-db",
+            "from": "bot",
+            "to": "db",
+            "label": "same functions",
+            "collectionIndex": 7,
+            "artifactIndex": 8
+          },
+          "bends": 3,
+          "stretch": 1.304
+        }
+      ],
+      "truncated": false
+    },
+    "hints": [
+      "discord has 4 relationships facing its right side, which fits 3 ports: make that side at least 74px, or move some of those neighbours so they face another side of discord.",
+      "wa → db crosses timers → discord: move the node of whichever is a branch, return, or second entrance to the other side of the main path, so that relationship runs through an empty corridor.",
+      "vercel → funnel needs 3 bends: move node vercel or funnel so they share a row or column with matching centers, or sit diagonally with a clear corner.",
+      "bot → db needs 3 bends: move node bot or db so they share a row or column with matching centers, or sit diagonally with a clear corner."
+    ],
+    "repair": "Trace these relationships at the desktop viewport. For Architecture, use references/architecture-layout-repair.md: reflow a blocked main path or tangled connected scene, and repair an isolated defect locally only when the surrounding composition is accepted. Preserve all semantic content and user-fixed geometry. Rerun finalize once after the edit."
+  }
+}

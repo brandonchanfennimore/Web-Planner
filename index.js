@@ -1,5 +1,5 @@
 // Main program: npm start
-import { checkBrightspace, morningDigest } from './brightspace.js';
+import { checkBrightspace } from './brightspace.js';
 import { classChatDigest, connectWhatsApp, dailyDigest, stopWhatsApp, runDigest } from './whatsapp.js';
 import { notify } from './notify.js';
 import { recheckResources, startDiscordBot } from './discordbot.js';
@@ -36,20 +36,6 @@ const usgSheet = () => safely('USG sheet check', checkUsgSheet);
 usgSheet();
 setInterval(usgSheet, BRIGHTSPACE_EVERY_HOURS * HOUR);
 
-// Morning digest: checked every minute, sends once a day at/after 8 AM
-let morningDay; // date already handled, so the check runs once a day
-setInterval(async () => {
-  const today = new Date().toDateString();
-  if (morningDay === today || new Date().getHours() < 8) return;
-  morningDay = today; // set first: also stops overlapping runs
-  try {
-    console.log(new Date().toISOString(), 'Morning digest:', await morningDigest());
-  } catch (err) {
-    morningDay = null; // e.g. Discord down: retry next minute
-    console.error('Morning digest failed:', err.message);
-  }
-}, 60 * 1000);
-
 connectWhatsApp(); // if it fails or needs a QR, it tells you on Discord; use /connect
 // USG digest at fixed times. Each covers messages since the previous one (8 AM = 12–8 AM).
 let digestSlot;
@@ -63,10 +49,11 @@ setInterval(() => {
   if (!DIGEST_AT_HOURS.includes(now.getHours()) || now.getMinutes() >= 5 || digestSlot === slot) return;
   digestSlot = slot;
   if (now.getHours() !== 8) return digest();
-  (async () => { // 8 AM: USG brief, class chats, then the combined daily digest that uses both
+  // 8 AM: three digests. #usg: USG chats (12–8 AM) + USG tasks; #coursework: class chats + coursework; #everything: all tasks/events
+  (async () => {
     await digest();
-    const classPoints = await safely('Class chat digest', classChatDigest);
-    await safely('Daily digest', () => dailyDigest(classPoints ?? []));
+    await safely('Coursework digest', classChatDigest);
+    await safely('Daily digest', dailyDigest);
   })();
 }, 60 * 1000);
 

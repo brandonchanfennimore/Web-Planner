@@ -154,10 +154,20 @@ async function saveMessage(msg, chatName, { backfill = false } = {}) {
       if (text === body) text = myPart(body, (line) => !!matchKeyword(line, keywords()));
     }
     // WhatsApp stores @'s as numbers ("@15551234567"); show names instead
-    for (const c of await msg.getMentions().catch(() => [])) {
-      text = text.replaceAll(`@${c.id.user}`, `@${c.isMe ? 'you' : c.pushname || c.name || c.number}`);
+    const mentions = await msg.getMentions().catch(() => []);
+    const named = (t, me) => mentions.reduce((s, c) => s.replaceAll(`@${c.id.user}`, `@${c.isMe ? me : c.pushname || c.name || c.number}`), t);
+    // Claude reads the recent chat and says what it wants from me; the trimmed message is the fallback
+    let note;
+    try {
+      const recent = db.prepare('SELECT * FROM wa_messages WHERE chat = ? AND ts <= ? AND id != ? ORDER BY ts DESC LIMIT 20').all(chatName, ts, msg.id._serialized).reverse();
+      const { for_you } = await summarize([...recent, { chat: chatName, ts, author, body: named(body, 'me'), from_me: 0 }],
+        `Recent messages in ${chatName}. The last one (from ${author}) ${reason === 'reply' ? 'replies to me' : 'mentions me'}.` +
+        ` In for_you, say what it asks or tells me (my task, time, place, deadline); in a section listing several people, only mine`);
+      note = forYouText(for_you);
+    } catch (err) {
+      console.error('mention summary failed, sending the message instead:', err.message);
     }
-    await alert(source, reason, `🔔 **${LABEL[reason]}** in *${chatName}*\n**${author}:** ${text}`, true);
+    await alert(source, reason, `🔔 **${LABEL[reason]}** in *${chatName}* (from ${author})\n${note ?? named(text, 'you')}`, true);
   }
   return changes;
 }
@@ -356,6 +366,7 @@ async function summarize(rows, heading, earlier = []) {
   const system =
     readFileSync(new URL('./about-me.md', import.meta.url), 'utf8') +
     `\n\nMy keywords / events I'm assigned to: ${keywords().join(', ')}` +
+    `\n\nNow: ${new Date().toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'short' })}.` +
     `\n\nYou read my WhatsApp group chats and tell me what concerns me. Messages from "Me" are mine.` +
     ` Be brief. Never invent details that aren't in the messages.`;
 
@@ -416,26 +427,24 @@ export async function runDigest(now = new Date()) {
   return rows.length;
 }
 
-// 8 AM in #coursework: summary of the class chats since the last one. Silent when there's nothing.
-// Returns its "for you" points so the daily digest can include them.
-export async function classChatDigest() {
+// 8 AM in #coursework: summary of the class chats since the last one, then coursework due today and the next 2 weeks.
+export async function classChatDigest(now = new Date()) {
   const rows = db.prepare('SELECT rowid, * FROM wa_messages WHERE digested = 0 AND chat IN (SELECT value FROM json_each(?)) ORDER BY ts').all(schoolChats());
-  if (!rows.length) return [];
-  const { for_you, summary } = await summarize(rows, 'Class group chat messages since the last summary');
-  db.prepare('UPDATE wa_messages SET digested = 1 WHERE rowid IN (SELECT value FROM json_each(?))').run(JSON.stringify(rows.map((r) => r.rowid)));
-  await alert('brightspace', 'class-chats', `💬 **Class chats** (${rows.length} messages since ${fmt(rows[0].ts)})\n\n**For you**\n${forYouText(for_you)}\n\n**Everything else**\n${summary}`);
-  return for_you;
+  let body = '💬 No new class chat messages.';
+  if (rows.length) {
+    const { for_you, summary } = await summarize(rows, 'Class group chat messages since the last summary');
+    db.prepare('UPDATE wa_messages SET digested = 1 WHERE rowid IN (SELECT value FROM json_each(?))').run(JSON.stringify(rows.map((r) => r.rowid)));
+    body = `💬 **Class chats** (${rows.length} messages since ${fmt(rows[0].ts)})\n**For you**\n${forYouText(for_you)}\n\n**Everything else**\n${summary}`;
+  }
+  await alert('brightspace', 'class-chats', `📚 **Coursework digest, ${now.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}**\n\n${body}\n\n${dueText(now)}`);
+  return rows.length;
 }
 
-// 8 AM in #everything, the one digest that @'s you: what the chats (USG + class) need from you
-// in the last 24h, plus every task and /event in the next 7 days. Run after runDigest and classChatDigest.
-export async function dailyDigest(classPoints = [], now = new Date()) {
-  const since = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
-  const usg = db.prepare('SELECT for_you FROM wa_digests WHERE created_at >= ?').all(since).flatMap((d) => JSON.parse(d.for_you));
-  const text = `🌅 **Daily digest, ${now.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}**\n\n` +
-    `**For you from the chats** (last 24h)\n${forYouText([...usg, ...classPoints])}\n\n${calendarText('week', 'all', now)}`;
+// 8 AM in #everything, the one digest that @'s you: every task and /event in the next 30 days. No Claude call.
+export async function dailyDigest(now = new Date()) {
+  const text = `🌅 **Daily digest, ${now.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}**\n\n${calendarText('month', 'all', now)}`;
   await alert('calendar', 'daily', text, true); // #everything
-  return usg.length + classPoints.length;
+  return 'sent';
 }
 
 // On-demand recap of the last N hours (npm run summary). Doesn't affect the scheduled digest.
