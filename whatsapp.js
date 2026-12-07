@@ -80,8 +80,12 @@ export function keywords() {
   return [...new Set([...fromEnv, ...fromDb])];
 }
 
-// Whole-word, case-insensitive: "brandon" matches "@Brandon!" but not "brandons"
-export function matchKeyword(text, words) {
+// Other people who share my keyword, e.g. NOT_ME=Brandon M. Prefix match, so "Brandon M" also covers "Brandon Mitchell".
+export const notMe = () => (process.env.NOT_ME || '').split(',').map((s) => s.trim()).filter(Boolean);
+
+// Whole-word, case-insensitive: "brandon" matches "@Brandon!" but not "brandons". NOT_ME names are blanked first.
+export function matchKeyword(text, words, others = notMe()) {
+  for (const o of others) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${o.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'giu'), ' ');
   return words.find((w) => {
     const esc = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, 'iu').test(text);
@@ -366,6 +370,7 @@ async function summarize(rows, heading, earlier = []) {
   const system =
     readFileSync(new URL('./about-me.md', import.meta.url), 'utf8') +
     `\n\nMy keywords / events I'm assigned to: ${keywords().join(', ')}` +
+    (notMe().length ? `\n\nThese are other people, not me: ${notMe().join(', ')}` : '') +
     `\n\nNow: ${new Date().toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'short' })}.` +
     `\n\nYou read my WhatsApp group chats and tell me what concerns me. Messages from "Me" are mine.` +
     ` Be brief. Never invent details that aren't in the messages.`;
@@ -472,6 +477,8 @@ if (import.meta.main) {
   const assert = (await import('node:assert')).strict;
   assert.equal(matchKeyword('hey @Brandon!', ['brandon']), 'brandon');
   assert.equal(matchKeyword('brandons cat', ['brandon']), undefined);
+  assert.equal(matchKeyword('Office hours: Brandon M 3-4pm', ['brandon'], ['Brandon M']), undefined);
+  assert.equal(matchKeyword('Brandon Mitchell and Brandon C', ['brandon'], ['Brandon M']), 'brandon');
   assert.equal(matchKeyword('Who is on Spring Gala (setup)?', ['spring gala (setup)']), 'spring gala (setup)');
   const mine = (l) => l.includes('@111');
   const tasks = 'Tasks for Tuesday!\n@222 make the flyer\n@111 book the room\n- confirm by 5pm\n@333 order food';

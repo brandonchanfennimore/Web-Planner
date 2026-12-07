@@ -54,6 +54,7 @@ All 8 plan tasks are built and checked on the Mac. A fresh code review found not
 
 Full steps are in `web/README.md`. In short:
 
+0. Bring over the 2026-12-07 `whatsapp.js` change and add `NOT_ME=Brandon M` to the PC's `.env`. Without it, plain-text "Brandon M" (someone else) triggers the `brandon` keyword alert.
 1. Add `WEB_PASSWORD=<32+ random characters>` to the PC's `.env` (for example from `openssl rand -base64 32`) and restart the bot. The log should say `Website API on http://127.0.0.1:8787`.
 2. Install Tailscale inside WSL, run `sudo tailscale up`, then `sudo tailscale funnel --bg 8787`. Make `tailscaled` start with WSL (systemd).
 3. Put the `https://<pc>.<tailnet>.ts.net` address from step 2 into `web/vercel.json` in place of `FUNNEL-HOST.ts.net`.
