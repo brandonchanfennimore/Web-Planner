@@ -1,8 +1,10 @@
 // One row per habit: GitHub-style squares (shade = count / goal) and a -1 | today | +1 stepper.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 // Year grid is wider than the module: start scrolled to the end, so today is in view
 const toEnd = (el) => { if (el) el.scrollLeft = el.scrollWidth; };
+import { RiAddLine } from '@remixicon/react';
+import { IconButton } from '@/components/base/buttons/icon-button';
 import { act, api, toast, useData } from '../api.js';
 import Module, { dayKey, Range } from '../Module.jsx';
 
@@ -21,11 +23,34 @@ export function rangeDays(range, now = new Date()) {
 }
 export const shade = (n, full) => (n > 0 ? Math.min(4, Math.ceil((n / full) * 4)) : 0); // 0..4, like the bot's ·░▒▓█
 
+// Column-major placement: fill the first column top to bottom, then the next (the eye scans columns, not rows)
+const colStyle = (i, n, cols) => {
+  const per = Math.ceil(n / cols);
+  return { gridColumn: `${Math.floor(i / per) * 3 + 1} / span 3`, gridRow: (i % per) + 1 };
+};
+
 export default function Habits(props) {
   const [range, setRange] = useState('month');
   const { data, offline } = useData(`/habits?range=${range}`);
   const days = rangeDays(range);
   const today = dayKey(new Date());
+  // Last count shown per habit, so a change rolls the number up (+1) or down (-1) instead of jumping
+  const shown = useRef({});
+  useEffect(() => { for (const h of data?.habits ?? []) shown.current[h.name] = h.today; }, [data]);
+  const roll = (h) => (shown.current[h.name] == null || shown.current[h.name] === h.today ? '' : h.today > shown.current[h.name] ? 'roll up' : 'roll down');
+
+  // A wide module packs habits into side-by-side columns (each habit stays one unit: name, squares, stepper)
+  // instead of stretching one row across empty space. Year view stays one column: its strip is already wide.
+  const list = useRef(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    if (!list.current) return;
+    const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
+    ro.observe(list.current);
+    return () => ro.disconnect();
+  }, [data]);
+  const unit = 140 + days.length * 19 + 120; // name + squares (18px + 1px gap) + stepper and gaps
+  const cols = range === 'year' ? 1 : Math.max(1, Math.min(3, data?.habits.length ?? 1, Math.floor((width + 24) / (unit + 24))));
 
   async function addHabit() {
     const name = prompt('New habit name?');
@@ -41,13 +66,13 @@ export default function Habits(props) {
     <Module title="Habits" {...props} offline={offline && !data} loading={!data}
       actions={<>
         <Range value={range} options={['week', 'month', 'year']} onChange={setRange} />
-        <button className="icon" onClick={addHabit} aria-label="Add a habit">＋</button>
+        <IconButton icon={RiAddLine} onClick={addHabit} aria-label="Add a habit" />
       </>}>
-      {data?.habits.length === 0 && <p className="muted">No habits yet. Add one with ＋.</p>}
-      <ul className="habit-list">
-        {data?.habits.map((h) => (
-          <li key={h.name} className="habit">
-            <span className="habit-name">{h.name}</span>
+      {data?.habits.length === 0 && <p className="text-body-regular text-text-secondary">No habits yet. Add one with +.</p>}
+      <ul ref={list} className={`habit-list${cols > 1 ? ' multi' : ''}`} style={{ '--cols': cols }}>
+        {data?.habits.map((h, i) => (
+          <li key={h.name} className="habit" style={cols > 1 ? colStyle(i, data.habits.length, cols) : undefined}>
+            <span className="habit-name text-body-medium text-text-primary">{h.name}</span>
             <div ref={range === 'year' ? toEnd : undefined} className={`squares ${range}`} role="img" aria-label={`${h.name}: ${days.filter((d) => (h.days[dayKey(d)] ?? 0) >= h.goal).length} of ${days.length} days met`}>
               {range === 'year' && Array.from({ length: days[0].getDay() }, (_, i) => <span key={`pad${i}`} className="sq empty" />)}
               {days.map((d) => {
@@ -60,7 +85,7 @@ export default function Habits(props) {
             </div>
             <span className="stepper" role="group" aria-label={`${h.name} today`}>
               <button onClick={() => log(h.name, -1)} disabled={h.today === 0} aria-label={`Take 1 off ${h.name}`}>-1</button>
-              <span className="count" title={h.goal > 1 ? `Goal: ${h.goal} a day` : undefined}>{h.today}</span>
+              <span className="count" title={h.goal > 1 ? `Goal: ${h.goal} a day` : undefined}><span key={h.today} className={roll(h)}>{h.today}</span></span>
               <button onClick={() => log(h.name)} aria-label={`Add 1 to ${h.name}`}>+1</button>
             </span>
           </li>

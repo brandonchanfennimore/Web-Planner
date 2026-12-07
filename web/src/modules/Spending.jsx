@@ -1,5 +1,17 @@
 // Range total, need vs want, per type, per-day heat, purchases (edit / delete / undo), add form.
 import { useState } from 'react';
+import { RiAddLine } from '@remixicon/react';
+import { BookOpen, Burger, Car, Gamepad, Gift, Home, Laptop, Lightbulb, Package, Pencil, Pill, Plane, Repeat, Shirt, ShoppingCart, SprayCan, Trash, Undo } from 'kubai-icons-react/line';
+
+// Website marks for the bot's spending types (the bot keeps its emojis in Discord)
+const TYPE_ICON = { grocery: ShoppingCart, dining: Burger, transport: Car, rent: Home, utility: Lightbulb, subscription: Repeat, tech: Laptop,
+  school: BookOpen, health: Pill, clothing: Shirt, entertainment: Gamepad, personal: SprayCan, gift: Gift, travel: Plane, other: Package };
+const TypeIcon = ({ type }) => { const I = TYPE_ICON[type] ?? Package; return <I className="ico" />; };
+import { Button } from '@/components/base/buttons/button';
+import { IconButton } from '@/components/base/buttons/icon-button';
+import { Input } from '@/components/base/input/input';
+import { NumberField } from '@/components/base/number-field/number-field';
+import { Select, SelectItem } from '@/components/base/select/select';
 import { act, useData } from '../api.js';
 import Module, { dayKey, Range } from '../Module.jsx';
 import { shade } from './Habits.jsx';
@@ -17,35 +29,35 @@ export default function Spending(props) {
 
   return (
     <Module title="Spending" {...props} offline={offline && !data} loading={!data}
+      controls={<Range value={range} options={['day', 'week', 'month', 'year']} onChange={setRange} />}
       actions={<>
-        <Range value={range} options={['day', 'week', 'month', 'year']} onChange={setRange} />
-        <button className="icon" onClick={() => setAdding((a) => !a)} aria-label="Add a purchase" aria-expanded={adding}>＋</button>
+        <IconButton icon={RiAddLine} onClick={() => setAdding((a) => !a)} aria-label="Add a purchase" aria-expanded={adding} />
       </>}>
       {data && <>
         {adding && <SpendForm types={data.types} onDone={() => setAdding(false)} />}
-        <p className="total">{$(data.total)} <span className="muted small">{data.label}</span></p>
-        <p className="small">need <b>{$(data.need)}</b> · want <b>{$(data.want)}</b></p>
+        <p className="total">{$(data.total)} <span className="text-body-regular text-text-tertiary">{data.label}</span></p>
+        <p className="text-body-2-regular text-text-secondary">need <b className="text-text-primary">{$(data.need)}</b> · want <b className="text-text-primary">{$(data.want)}</b></p>
         {range !== 'day' && data.total > 0 && <Heat range={range} perDay={data.perDay} full={biggest} />}
-        <p className="small types">
+        <p className="types text-body-2-regular text-text-secondary">
           {Object.entries(data.perType).sort((a, b) => b[1] - a[1]).map(([t, c]) => (
-            <span key={t}>{data.types[t] ?? '📦'} {t} {$(c)}</span>
+            <span key={t}><TypeIcon type={t} /> {t} {$(c)}</span>
           ))}
         </p>
         <div className="row-between">
-          <h3 className="small muted">{props.full ? 'All purchases' : 'Recent'}</h3>
-          <button className="small" onClick={() => act('/spending/undo')}>Undo last</button>
+          <h3 className="text-caption-1-semibold text-text-tertiary">{props.full ? 'All purchases' : 'Recent'}</h3>
+          <Button variant="secondary" size="xs" leadingIcon={Undo} onClick={() => act('/spending/undo')}>Undo last</Button>
         </div>
-        {shown.length === 0 && <p className="muted">Nothing logged.</p>}
+        {shown.length === 0 && <p className="text-body-regular text-text-secondary">Nothing logged.</p>}
         <ul className="purchases">
-          {shown.map((p) => editing === p.id
+          {shown.map((p, i) => editing === p.id
             ? <li key={p.id}><SpendForm types={data.types} edit={p} onDone={() => setEditing(null)} /></li>
             : (
-              <li key={p.id} className="purchase">
-                <span>{data.types[p.type] ?? '📦'} {p.item}</span>
-                <span className="muted small">{p.day.slice(5).replace('-', '/')} · {p.need ? 'need' : 'want'}</span>
-                <b>{$(p.cents)}</b>
-                <button className="icon" onClick={() => setEditing(p.id)} aria-label={`Edit ${p.item}`}>✎</button>
-                <button className="icon" onClick={() => confirm(`Delete ${p.item} ${$(p.cents)}?`) && act(`/spending/${p.id}`, 'DELETE')} aria-label={`Delete ${p.item}`}>×</button>
+              <li key={p.id} className="purchase" style={{ '--i': i }}>
+                <span className="text-body-regular text-text-primary"><TypeIcon type={p.type} /> {p.item}</span>
+                <span className="text-caption-1-regular text-text-tertiary">{p.day.slice(5).replace('-', '/')} · {p.need ? 'need' : 'want'}</span>
+                <b className="text-body-medium text-text-primary tabular-nums">{$(p.cents)}</b>
+                <button type="button" className="row-action" onClick={() => setEditing(p.id)} aria-label={`Edit ${p.item}`}><Pencil aria-hidden className="size-4" /></button>
+                <button type="button" className="row-action" onClick={() => confirm(`Delete ${p.item} ${$(p.cents)}?`) && act(`/spending/${p.id}`, 'DELETE')} aria-label={`Delete ${p.item}`}><Trash aria-hidden className="size-4" /></button>
               </li>
             ))}
         </ul>
@@ -63,7 +75,7 @@ function Heat({ range, perDay, full }) {
   const days = [];
   for (let d = first; d <= today; d = new Date(d.getTime() + DAY)) days.push(dayKey(d));
   return (
-    <div className={`squares ${range === 'year' ? 'year' : ''}`} role="img" aria-label={`Biggest day ${$(full)}`}
+    <div className={`squares heat ${range === 'year' ? 'year' : ''}`} role="img" aria-label={`Biggest day ${$(full)}`}
       ref={range === 'year' ? (el) => { if (el) el.scrollLeft = el.scrollWidth; } : undefined}>
       {range === 'year' && Array.from({ length: first.getDay() }, (_, i) => <span key={`pad${i}`} className="sq empty" />)}
       {days.map((k) => <span key={k} className={`sq s${shade(perDay[k] ?? 0, full)}`} title={`${k}: ${$(perDay[k] ?? 0)}`} />)}
@@ -74,25 +86,32 @@ function Heat({ range, perDay, full }) {
 // Add (no edit) or change one purchase (edit = the purchase). Price in dollars, like /spend add.
 function SpendForm({ types, edit, onDone }) {
   const [f, setF] = useState(edit
-    ? { item: edit.item, price: (edit.cents / 100).toFixed(2), type: edit.type, need: edit.need ? 'need' : 'want', date: '' }
-    : { item: '', price: '', type: 'other', need: 'need', date: '' });
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+    ? { item: edit.item, price: edit.cents / 100, type: edit.type, need: edit.need ? 'need' : 'want', date: '' }
+    : { item: '', price: NaN, type: 'other', need: 'need', date: '' });
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (v) => setF((f) => ({ ...f, [k]: v }));
   async function submit(e) {
     e.preventDefault();
-    const body = { item: f.item, price: Number(f.price), type: f.type, need: f.need, date: f.date || undefined };
+    const body = { item: f.item, price: f.price, type: f.type, need: f.need, date: f.date || undefined };
+    setBusy(true); // one save at a time
     if (await (edit ? act(`/spending/${edit.id}`, 'PATCH', body) : act('/spending', 'POST', body))) onDone();
+    else setBusy(false);
   }
   return (
     <form className="form" onSubmit={submit}>
-      <input required placeholder="Item" aria-label="Item" value={f.item} onChange={set('item')} />
-      <input required type="number" inputMode="decimal" step="0.01" min="0" placeholder="Price" aria-label="Price" value={f.price} onChange={set('price')} />
-      <select value={f.type} onChange={set('type')} aria-label="Type">
-        {Object.entries(types).map(([t, emoji]) => <option key={t} value={t}>{emoji} {t}</option>)}
-      </select>
-      <select value={f.need} onChange={set('need')} aria-label="Need or want"><option>need</option><option>want</option></select>
-      <input placeholder={edit ? `Date (${edit.day.slice(5).replace('-', '/')})` : 'Date (today)'} aria-label="Date" value={f.date} onChange={set('date')} />
-      <button>{edit ? 'Save' : 'Add'}</button>
-      {edit && <button type="button" onClick={onDone}>Cancel</button>}
+      <Input size="small" isRequired label="Item" placeholder="Coffee" value={f.item} onChange={set('item')} />
+      <NumberField size="small" isRequired hideSteppers label="Price" placeholder="$0.00" minValue={0} value={f.price} onChange={set('price')}
+        formatOptions={{ style: 'currency', currency: 'USD' }} />
+      <Select size="sm" label="Type" selectedKey={f.type} onSelectionChange={set('type')}>
+        {Object.keys(types).map((t) => <SelectItem key={t} id={t} textValue={t}><TypeIcon type={t} /> {t}</SelectItem>)}
+      </Select>
+      <Select size="sm" label="Need or want" selectedKey={f.need} onSelectionChange={set('need')}>
+        <SelectItem id="need" textValue="need">need</SelectItem>
+        <SelectItem id="want" textValue="want">want</SelectItem>
+      </Select>
+      <Input size="small" label="Date" placeholder={edit ? edit.day.slice(5).replace('-', '/') : 'Today'} value={f.date} onChange={set('date')} />
+      <Button type="submit" size="small" disabled={busy}>{busy ? 'Saving…' : edit ? 'Save changes' : 'Add purchase'}</Button>
+      {edit && <Button variant="secondary" size="small" onClick={onDone}>Cancel</Button>}
     </form>
   );
 }

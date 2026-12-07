@@ -18,4 +18,12 @@ assert.equal(renderMarkdown('**For you**\n• one\n- two'), '<b>For you</b><br><
 assert.equal(renderMarkdown('`**not bold**`'), '<code>**not bold**</code>');
 
 assert.equal(stripMarkdown('✅ Added **HW5** `x` *y*'), '✅ Added HW5 x y');
+// Bot emojis become Kubai icons on the site; with or without the FE0F selector; unmapped ones and code stay
+const warn = renderMarkdown('⚠️ late and ⚠ again');
+assert.equal((warn.match(/kubai-icon-triangle-alert/g) ?? []).length, 2);
+assert.equal(warn.includes('⚠'), false);
+assert.equal(renderMarkdown('Nothing due 🎉'), 'Nothing due 🎉');
+assert.equal(renderMarkdown('❓ asked ✅'), '❓ asked ✅'); // these two stay emojis
+assert.equal(renderMarkdown('`✅`'), '<code>✅</code>');
+assert.equal(renderMarkdown('<b>⚠️').startsWith('&lt;b&gt;<svg'), true); // escaping still happens first
 console.log('text ok');

@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import { api, getToken, toast, useData } from './api.js';
-import { parseAsk, renderMarkdown, stripMarkdown } from './text.js';
+import { RiWifiOffLine } from '@remixicon/react';
+import { Cloud, CloudDrizzle, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun, Sun } from 'kubai-icons-react/line';
+import { CloseButton } from '@/components/base/buttons/close-button';
+import { StatusDot } from '@/components/base/badges/status-dot';
+import { SearchField } from '@/components/base/search-field/search-field';
+import { Spinner } from '@/components/base/spinner/spinner';
+import { Toaster } from '@/components/base/toast/toast';
+import { parseAsk, renderMarkdown } from './text.js';
 import Login from './Login.jsx';
 import Digest from './modules/Digest.jsx';
 import Habits from './modules/Habits.jsx';
@@ -72,7 +79,7 @@ function Dashboard() {
       {full
         ? <Split left={<Grid hidden={full} render={renderModule} compact />} right={renderModule(full, undefined, true)} />
         : <div className="board"><Grid render={renderModule} /></div>}
-      <Toasts />
+      <Toaster />
     </div>
   );
 }
@@ -85,7 +92,7 @@ function Clock() {
   }, []);
   return (
     <>
-      <span className="time">{now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</span>
+      <span className="text-title-2-semibold text-text-primary">{now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</span>
       <span>{now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</span>
     </>
   );
@@ -94,14 +101,14 @@ function Clock() {
 // Current weather at the browser's location (asked once, then remembered), from Open-Meteo: free, no key.
 // Location refused: says so. Unavailable: shows nothing.
 function sky(code) {
-  if (code === 0) return ['☀️', 'Clear'];
-  if (code <= 2) return ['⛅', 'Partly cloudy'];
-  if (code === 3) return ['☁️', 'Cloudy'];
-  if (code <= 48) return ['🌫️', 'Fog'];
-  if (code <= 57) return ['🌦️', 'Drizzle'];
-  if (code <= 67 || (code >= 80 && code <= 82)) return ['🌧️', 'Rain'];
-  if (code <= 86) return ['🌨️', 'Snow'];
-  return ['⛈️', 'Thunderstorm'];
+  if (code === 0) return [Sun, 'Clear'];
+  if (code <= 2) return [CloudSun, 'Partly cloudy'];
+  if (code === 3) return [Cloud, 'Cloudy'];
+  if (code <= 48) return [CloudFog, 'Fog'];
+  if (code <= 57) return [CloudDrizzle, 'Drizzle'];
+  if (code <= 67 || (code >= 80 && code <= 82)) return [CloudRain, 'Rain'];
+  if (code <= 86) return [CloudSnow, 'Snow'];
+  return [CloudLightning, 'Thunderstorm'];
 }
 function Weather() {
   const [w, setW] = useState(null);
@@ -129,59 +136,40 @@ function Weather() {
   }, []);
   if (blocked) return <span title="Allow location for this site in the browser, then reload">Weather: location blocked</span>;
   if (!w) return null;
-  const [icon, label] = sky(w.code);
+  const [Icon, label] = sky(w.code);
   const deg = (n) => `${Math.round(n)}°`;
-  return <span title={`${label} · high ${deg(w.hi)} · low ${deg(w.lo)}`}>{icon} {deg(w.temp)}F</span>;
+  return <span title={`${label} · high ${deg(w.hi)} · low ${deg(w.lo)}`}><Icon className="ico" /> {deg(w.temp)}F</span>;
 }
 
 function WhatsAppStatus() {
   const { data, offline } = useData('/status');
-  if (offline) return <span className="pill bad">PC offline</span>;
+  if (offline) return <span className="pill text-text-error-primary"><RiWifiOffLine aria-hidden className="size-4" />PC offline</span>;
   if (!data || data.whatsapp === 'ready') return null;
-  return <span className="pill">WhatsApp {data.whatsapp}</span>;
+  return <span className="pill"><StatusDot color="yellow" />WhatsApp {data.whatsapp}</span>;
 }
 
 function AskBar({ onAsk, answer, onClose }) {
   const [input, setInput] = useState('');
-  function submit(e) {
-    e.preventDefault();
+  function submit() {
     if (!input.trim()) return;
     onAsk(input);
     setInput('');
   }
   return (
     <div className="askbar">
-      <form onSubmit={submit} role="search">
-        <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="/ask #usg when is the meeting?"
+      <form onSubmit={(e) => { e.preventDefault(); submit(); }} role="search">
+        <SearchField value={input} onChange={setInput} onSubmit={submit} placeholder="/ask #usg when is the meeting?"
           aria-label="Ask a question. Start with #usg or #coursework to ask that channel." />
       </form>
       {answer && (
         <div className="panel" role="status">
-          <button className="close" onClick={onClose} aria-label="Close answer">×</button>
-          <p className="question">❓ {answer.question}</p>
+          <CloseButton onClick={onClose} aria-label="Close answer" className="float-right" />
+          <p className="question">{answer.question}</p>
           {answer.status === 'running'
-            ? <p className="muted"><span className="spinner" /> Thinking…</p>
+            ? <p className="flex items-center gap-2 text-body-regular text-text-secondary"><Spinner size="sm" aria-hidden /> Thinking…</p>
             : <div className="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(answer.answer) }} />}
         </div>
       )}
-    </div>
-  );
-}
-
-function Toasts() {
-  const [list, setList] = useState([]);
-  useEffect(() => {
-    const add = (e) => {
-      const id = Math.random();
-      setList((l) => [...l, { id, ...e.detail, text: stripMarkdown(e.detail.text) }]);
-      setTimeout(() => setList((l) => l.filter((t) => t.id !== id)), 5000);
-    };
-    window.addEventListener('toast', add);
-    return () => window.removeEventListener('toast', add);
-  }, []);
-  return (
-    <div className="toasts" aria-live="polite">
-      {list.map((t) => <div key={t.id} className={`toast${t.error ? ' error' : ''}`}>{t.text}</div>)}
     </div>
   );
 }

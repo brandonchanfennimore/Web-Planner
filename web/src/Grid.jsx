@@ -1,7 +1,7 @@
 // Free layout on an invisible COLS x ROWS grid. Drag a module by its grip: it floats over the others, and the ones
 // under it make room live (swap, or scoot to the nearest free spot), like icons on a phone home screen. Drag an edge to resize: touching neighbours give way like a split-screen
 // divider. Arrow keys work on grip and edges. Modules never overlap; nothing fills gaps. Saved in localStorage.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 export const IDS = ['digest', 'habits', 'spending', 'sleep', 'usg', 'coursework'];
 const COLS = 16, ROWS = 12;
@@ -125,53 +125,100 @@ function nearestFree(l, r) {
 }
 
 // hidden: the id open full screen (not shown). render(id, gripProps) draws one module.
-// compact (split view): modules just flow in reading order, no moving or resizing.
-export default function Grid({ hidden, render, compact }) {
+// compact (split view, or a window under 1000px): modules just flow in reading order, no moving or resizing.
+// Under 1000px the 16 columns get too narrow to read, so modules flow in reading order instead (as in split view)
+const NARROW = '(max-width: 999px)';
+function useNarrow() {
+  const [narrow, setNarrow] = useState(() => matchMedia(NARROW).matches);
+  useEffect(() => {
+    const mq = matchMedia(NARROW);
+    const on = () => setNarrow(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return narrow;
+}
+
+// A module only re-renders when its own props change, not on every drag step of the board around it
+const Slot = memo(function Slot({ id, render, grip }) { return render(id, grip); });
+
+export default function Grid({ hidden, render, compact: split }) {
+  const compact = useNarrow() || split;
   const [layout, setLayout] = useState(loadLayout);
   const [float, setFloat] = useState(null); // module being moved: { id, dx, dy, to: target rect, ok }
   const [active, setActive] = useState(null);
   const grid = useRef(null);
   const drag = useRef(null);
+  const now = useRef({}); // latest layout and hidden id, read by the (stable) drag handlers
+  now.current = { layout, hidden };
   useEffect(() => localStorage.setItem('layout', JSON.stringify(layout)), [layout]);
+
+  // Where each module is drawn this render: during a move, the others show where they'd go if dropped now
+  const shown = IDS.filter((id) => id !== hidden).sort((a, b) => layout[a].y - layout[b].y || layout[a].x - layout[b].x);
+  const placed = (id) => (float?.ok && float.id !== id ? float.preview[id] : layout[id]);
+  const posKey = shown.map((id) => { const r = placed(id); return `${id}:${r.x},${r.y},${r.w},${r.h}`; }).join('|') + `|${float?.id ?? ''}`;
 
   // Modules that change place slide there (FLIP): from where they were drawn last time to where they are now.
   // The dragged one is remembered where it floats, so on drop it glides from the pointer into its slot.
+  // Runs only when a position changes; all writes, then one layout read, then writes (no thrash)
   const last = useRef({});
   useLayoutEffect(() => {
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    for (const el of grid.current.querySelectorAll('.cell')) {
-      const id = el.dataset.id;
-      if (id !== float?.id) el.getAnimations().forEach((a) => a.cancel());
-      const r = el.getBoundingClientRect();
-      const p = last.current[id];
-      if (p && !reduce && id !== float?.id && (p.x !== r.x || p.y !== r.y)) {
-        el.animate([{ transform: `translate(${p.x - r.x}px, ${p.y - r.y}px)` }, { transform: 'none' }], { duration: 200, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+    const els = [...grid.current.querySelectorAll('.cell')].filter((el) => el.dataset.id !== float?.id);
+    els.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
+    const rects = els.map((el) => el.getBoundingClientRect());
+    els.forEach((el, i) => {
+      const id = el.dataset.id, r = rects[i], p = last.current[id];
+      if (p && !reduce && (p.x !== r.x || p.y !== r.y)) {
+        el.animate([{ transform: `translate(${p.x - r.x}px, ${p.y - r.y}px)` }, { transform: 'none' }], { duration: 200, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
       }
       last.current[id] = { x: r.x, y: r.y };
-    }
-  });
+    });
+  }, [posKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // The full-screen module is out of the grid: it neither blocks nor gets pushed
-  const visible = (l) => Object.fromEntries(Object.entries(l).filter(([o]) => o !== hidden));
+  const visible = (l) => Object.fromEntries(Object.entries(l).filter(([o]) => o !== now.current.hidden));
   const commit = (next) => next && setLayout((l) => ({ ...l, ...next }));
 
-  function begin(e, id) {
+  // Screen readers hear where a module ended up after a move or resize (polite live region below the grid)
+  const [said, setSaid] = useState('');
+  const say = (id, next) => { const r = next?.[id]; if (r) setSaid(`${id}: column ${r.x}, row ${r.y}, ${r.w} by ${r.h}.`); };
+
+  // One drag at a time, by the pointer that started it: a second finger is ignored, never jumps the module.
+  function begin(e, id, mode) {
+    if (drag.current) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const cs = getComputedStyle(grid.current);
     drag.current = {
-      sx: e.clientX, sy: e.clientY, l0: visible(layout),
+      id, mode, pid: e.pointerId, el: e.currentTarget,
+      sx: e.clientX, sy: e.clientY, l0: visible(now.current.layout),
       col: parseFloat(cs.gridTemplateColumns) + parseFloat(cs.columnGap), row: parseFloat(cs.gridTemplateRows) + parseFloat(cs.rowGap),
     };
     setActive(id);
   }
   const cells = (e) => { const d = drag.current; return [Math.round((e.clientX - d.sx) / d.col), Math.round((e.clientY - d.sy) / d.row)]; };
   const end = () => { drag.current = null; setActive(null); setFloat(null); };
+  const mine = (e) => drag.current && e.pointerId === drag.current.pid;
+  // Escape or leaving the window mid-drag: a move lands nowhere, a resize snaps back to where it started
+  function cancel() {
+    const d = drag.current;
+    if (!d) return;
+    if (d.mode === 'resize') setLayout((l) => ({ ...l, ...d.l0 }));
+    if (d.el.hasPointerCapture?.(d.pid)) d.el.releasePointerCapture(d.pid);
+    end();
+  }
+  useEffect(() => {
+    const esc = (e) => { if (e.key === 'Escape' && drag.current) cancel(); };
+    window.addEventListener('blur', cancel);
+    window.addEventListener('keydown', esc);
+    return () => { window.removeEventListener('blur', cancel); window.removeEventListener('keydown', esc); };
+  });
 
   // Grip: the module follows the pointer freely; the outline shows where it lands
   const mover = (id) => ({
-    onPointerDown(e) { if (e.button === 0) begin(e, id); },
+    onPointerDown(e) { if (e.button === 0) begin(e, id, 'move'); },
     onPointerMove(e) {
+      if (!mine(e)) return;
       const d = drag.current;
-      if (!d) return;
       const [cx, cy] = cells(e);
       const next = dropAt(d.l0, id, d.l0[id].x + cx, d.l0[id].y + cy);
       const A = d.l0[id];
@@ -179,53 +226,69 @@ export default function Grid({ hidden, render, compact }) {
         to: { ...A, x: clamp(A.x + cx, 1, COLS - A.w + 1), y: clamp(A.y + cy, 1, Math.max(1, ROWS - A.h + 1)) } });
       d.next = next;
     },
-    onPointerUp() { commit(drag.current?.next); end(); },
-    onLostPointerCapture: end,
+    onPointerUp(e) {
+      if (!mine(e)) return;
+      // the slide-in starts from where it floats now, not from where the drag began
+      const r = grid.current.querySelector(`[data-id="${id}"]`).getBoundingClientRect();
+      last.current[id] = { x: r.x, y: r.y };
+      commit(drag.current.next); say(id, drag.current.next); end();
+    },
+    onLostPointerCapture(e) { if (mine(e)) end(); },
     onKeyDown(e) {
       const step = ARROWS[e.key];
-      if (!step) return;
+      if (!step || drag.current) return;
       e.preventDefault();
-      const l = visible(layout);
-      commit(dropAt(l, id, l[id].x + step[0], l[id].y + step[1]));
+      const l = visible(now.current.layout);
+      const next = dropAt(l, id, l[id].x + step[0], l[id].y + step[1]);
+      commit(next);
+      say(id, next);
     },
   });
 
   // Edge: live resize, neighbours give way
   const sizer = (id, edge) => ({
-    onPointerDown(e) { if (e.button === 0) begin(e, id); },
+    onPointerDown(e) { if (e.button === 0) begin(e, id, 'resize'); },
     onPointerMove(e) {
+      if (!mine(e)) return;
       const d = drag.current;
-      if (!d) return;
       const [cx, cy] = cells(e);
-      commit(resizeEdge(d.l0, id, edge, edge === 'l' || edge === 'r' ? cx : cy));
+      d.next = resizeEdge(d.l0, id, edge, edge === 'l' || edge === 'r' ? cx : cy) ?? d.next;
+      commit(d.next);
     },
-    onPointerUp: end,
-    onLostPointerCapture: end,
+    onPointerUp(e) { if (!mine(e)) return; say(id, drag.current.next); end(); },
+    onLostPointerCapture(e) { if (mine(e)) end(); },
     onKeyDown(e) {
       const step = ARROWS[e.key];
       const n = step && ((edge === 'l' || edge === 'r') ? step[0] : step[1]);
-      if (!n) return;
+      if (!n || drag.current) return;
       e.preventDefault();
-      commit(resizeEdge(visible(layout), id, edge, n));
+      const next = resizeEdge(visible(now.current.layout), id, edge, n);
+      commit(next);
+      say(id, next);
     },
   });
 
-  const shown = IDS.filter((id) => id !== hidden).sort((a, b) => layout[a].y - layout[b].y || layout[a].x - layout[b].x);
+  // Built once: they read state through refs, so module props stay identical between drag steps
+  const handlers = useMemo(() => Object.fromEntries(IDS.map((id) => [id, {
+    move: mover(id), ...Object.fromEntries(Object.keys(EDGES).map((e) => [e, sizer(id, e)])),
+  }])), []); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <main ref={grid} className={`grid${compact ? ' compact' : ''}${active ? ' moving' : ''}`}>
       {shown.map((id) => {
         const f = float?.id === id ? float : null;
-        const r = float?.ok && !f ? float.preview[id] : layout[id]; // others show where they'd go if dropped now
+        const r = placed(id);
         return (
           <div key={id} data-id={id} className={`cell ${id}${active === id ? ' dragging' : ''}`}
-            style={{ '--x': r.x, '--y': r.y, '--w': r.w, '--h': r.h, transform: f ? `translate(${f.dx}px, ${f.dy}px)` : undefined, zIndex: f ? 10 : undefined }}>
-            {render(id, compact ? undefined : mover(id))}
+            style={{ '--x': r.x, '--y': r.y, '--w': r.w, '--h': r.h, transform: f ? `translate(${f.dx}px, ${f.dy}px) scale(1.02)` : undefined, zIndex: f ? 10 : undefined }}>
+            <Slot id={id} render={render} grip={compact ? undefined : handlers[id].move} />
             {!compact && Object.entries(EDGES).map(([edge, name]) => (
-              <button key={edge} className={`edge ${edge}`} aria-label={`Resize ${id} from the ${name} edge (${r.w} by ${r.h}). Arrow keys move it.`} {...sizer(id, edge)} />
+              <button key={edge} className={`edge ${edge}`} tabIndex={edge === 'l' || edge === 't' ? -1 : undefined} aria-label={`Resize ${id} from the ${name} edge (${r.w} by ${r.h}). Arrow keys move it.`} {...handlers[id][edge]} />
             ))}
           </div>
         );
       })}
+      <p className="sr-only" aria-live="polite">{said}</p>
       {float && <div className={`ghost${float.ok ? '' : ' bad'}`} aria-hidden="true" style={{ '--x': float.to.x, '--y': float.to.y, '--w': float.to.w, '--h': float.to.h }} />}
     </main>
   );

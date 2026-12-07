@@ -1,32 +1,44 @@
 // Frame every module shares: grip (drag), title, actions, full-screen toggle, "PC offline" body.
-export default function Module({ title, actions, full, onFull, onMin, gripProps, offline, loading, children, className = '' }) {
+import { Grip, Maximize, Minimize } from 'kubai-icons-react/line';
+import { IconButton } from '@/components/base/buttons/icon-button';
+import { SegmentedControl, SegmentedControlItem } from '@/components/base/segmented-control/segmented-control';
+import { SkeletonText } from '@/components/base/skeleton/skeleton';
+import { ScrollFade, useScrollFade } from '@/components/foundations/scroll-fade/scroll-fade';
+import { cx } from '@/utils/cx';
+
+// controls: an optional row under the title (left-aligned), for switches too wide to share the title row
+export default function Module({ title, actions, controls, full, onFull, onMin, gripProps, offline, loading, children, className, scroll = true }) {
+  const fade = useScrollFade();
   return (
-    <section className={`module ${className}${full ? ' full' : ''}`} aria-label={title}>
+    <section className={cx('module', className, full && 'full')} aria-label={title}>
       <div className="module-head">
-        {!full && <button className="grip" aria-label={`Move ${title}`} {...gripProps}>⠿</button>}
-        <h2>{title}</h2>
+        <h2 className="text-title-3-semibold text-text-primary">{title}</h2>
         <div className="actions">
           {actions}
           {full
-            ? <button className="icon" onClick={onMin} aria-label={`Close full screen ${title}`} title="Minimize">⤡</button>
-            : <button className="icon" onClick={onFull} aria-label={`Open ${title} full screen`} title="Full screen">⤢</button>}
+            ? <IconButton icon={Minimize} onClick={onMin} aria-label={`Close full screen ${title}`} title="Minimize" />
+            : <IconButton icon={Maximize} onClick={onFull} aria-label={`Open ${title} full screen`} title="Full screen" />}
+          {!full && <button type="button" className="grip" aria-label={`Move ${title}`} {...gripProps}><Grip aria-hidden className="size-4" /></button>}
         </div>
+        {controls && <div className="controls">{controls}</div>}
       </div>
-      <div className="module-body">
-        {offline ? <p className="muted">PC offline</p> : loading ? <p className="muted">Loading…</p> : children}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {scroll && <ScrollFade progress={fade.progress} />}
+        <div className="module-body" onScroll={scroll ? fade.onScroll : undefined}>
+          {offline ? <p className="text-body-regular text-text-secondary">PC offline</p>
+            : loading ? <SkeletonText lines={4} className="pt-2" /> : children}
+        </div>
       </div>
     </section>
   );
 }
 
-// Small segmented switch: week · month · year
+// Segmented switch: week · month · year
 export function Range({ value, options, onChange }) {
   return (
-    <div className="range" role="group" aria-label="Range">
-      {options.map((o) => (
-        <button key={o} className={o === value ? 'on' : ''} aria-pressed={o === value} onClick={() => onChange(o)}>{o}</button>
-      ))}
-    </div>
+    <SegmentedControl aria-label="Range" selectedKeys={[value]} onSelectionChange={(k) => onChange([...k][0])}>
+      {options.map((o) => <SegmentedControlItem key={o} id={o} className="capitalize">{o}</SegmentedControlItem>)}
+    </SegmentedControl>
   );
 }
 

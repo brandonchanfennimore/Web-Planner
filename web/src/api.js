@@ -1,12 +1,17 @@
 // Talks to the bot's web.js through /api (Vite proxy locally, Vercel rewrite in production).
 import { useCallback, useEffect, useState } from 'react';
+import { toast as notify } from '@/components/base/toast/toast';
+import { iconText, stripMarkdown } from './text.js';
 
 const KEY = 'token';
 export const getToken = () => localStorage.getItem(KEY);
 export const saveToken = (t) => localStorage.setItem(KEY, t);
 
-// Small messages at the bottom of the page (App shows them)
-export const toast = (text, error = false) => window.dispatchEvent(new CustomEvent('toast', { detail: { text, error } }));
+// Small messages in the corner (BoardUI Toaster, mounted by App). First line = title, the rest = description.
+export function toast(text, error = false) {
+  const [title, ...rest] = stripMarkdown(text).split('\n');
+  notify(iconText(title), { status: error ? 'error' : 'neutral', description: rest.length ? iconText(rest.join('\n')) : undefined });
+}
 
 // Throws Error('offline') when the PC can't be reached, Error(<server message>) otherwise.
 // Any change (non-GET) tells every module to reload.
