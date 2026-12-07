@@ -30,6 +30,7 @@ import { addCourse, addEvent, addFound, addResource, addTask, courseText, course
 import { db } from './db.js';
 import { calendarText, fmt, setSetting, setting, tag } from './brightspace.js';
 import { addHabit, deleteHabit, editHabit, habitNames, habitsList, logHabit, viewHabit } from './habits.js';
+import { logSleep } from './sleep.js';
 import { addSpend, deleteSpend, editSpend, listSpending, spendChoices, SPEND_TYPES, spendingView, undoSpend } from './spending.js';
 
 const QR_WAIT_MIN = 3; // give up showing QR codes after this long
@@ -268,6 +269,17 @@ function spendCommand() {
     .addSubcommand((s) => s.setName('undo').setDescription('Remove the last purchase you logged'));
 }
 
+// /habit log with hours: saves the night to the sleep graph, and ticks the habit only if hours reach
+// the number in its name ("8+ Hours of Sleep" -> 8; no number -> always ticks)
+function logHabitOrSleep(opt) {
+  if (opt.hours == null) return logHabit(opt.habit, opt);
+  if (!/sleep/i.test(opt.habit)) return '⚠️ `hours` is only for a sleep habit.';
+  const goal = Number(opt.habit.match(/\d+(\.\d+)?/)?.[0] ?? 0);
+  if (opt.hours < goal) return `${logSleep(opt)} Under ${goal}h, so **${opt.habit}** isn't ticked.`;
+  const ticked = logHabit(opt.habit, opt); // first: an unknown habit throws before anything is saved
+  return `${ticked}\n${logSleep(opt)}`;
+}
+
 function habitCommand() {
   const pick = (o) => o.setName('habit').setDescription('Start typing its name').setRequired(true).setAutocomplete(true);
   return new SlashCommandBuilder().setName('habit').setDescription('Track daily habits')
@@ -276,6 +288,7 @@ function habitCommand() {
       .addIntegerOption((o) => o.setName('goal').setDescription('Daily target (default 1 = just check it off)').setMinValue(1)))
     .addSubcommand((s) => s.setName('log').setDescription('Tally a habit (+1 by default)')
       .addStringOption(pick)
+      .addNumberOption((o) => o.setName('hours').setDescription('Sleep habit only: hours slept, saved to the website sleep graph').setMinValue(0).setMaxValue(24))
       .addIntegerOption((o) => o.setName('amount').setDescription('How many (negative to undo)'))
       .addStringOption((o) => o.setName('date').setDescription('Another day: 12/4 (default today)')))
     .addSubcommand((s) => s.setName('view').setDescription('GitHub-style history')
@@ -542,7 +555,7 @@ export function startDiscordBot() {
         const opt = Object.fromEntries((i.options.data[0].options ?? []).map((o) => [o.name, o.value]));
         const reply = {
           add: () => addHabit(opt),
-          log: () => logHabit(opt.habit, opt),
+          log: () => logHabitOrSleep(opt),
           view: () => viewHabit(opt.habit, opt.range),
           list: () => habitsList(),
           edit: () => editHabit(opt.habit, opt),

@@ -83,7 +83,8 @@ export async function ask(question, scope, channel = 'cli') {
   const history = db.prepare('SELECT question, answer FROM asks WHERE channel = ? AND created_at >= ? ORDER BY id DESC LIMIT ?')
     .all(channel, iso(Date.now() - 60 * 60 * 1000), FOLLOWUPS).reverse();
 
-  const res = await new Anthropic().messages.create({
+  // Stalled socket (seen right after boot) otherwise hangs 10 min, the SDK default; on timeout it retries on a fresh connection
+  const res = await new Anthropic({ timeout: 120_000 }).messages.create({
     model: 'claude-sonnet-5-5',
     max_tokens: 8000, // thinking counts toward this; 1500 left empty or cut-off answers
     system,

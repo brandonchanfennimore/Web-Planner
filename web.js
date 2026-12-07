@@ -8,6 +8,7 @@ import { db } from './db.js';
 import { abandonItem, addEvent, addTask, calendarRows, deleteItem, finishItem } from './add.js';
 import { addHabit, habitsData, logHabit } from './habits.js';
 import { addSpend, deleteSpend, editSpend, spendingData, SPEND_TYPES, undoSpend } from './spending.js';
+import { logSleep, sleepData } from './sleep.js';
 import { wa } from './whatsapp.js';
 import { ask } from './ask.js';
 import { alert, sourceOf } from './notify.js';
@@ -183,6 +184,13 @@ const routes = [
   ['DELETE', /^\/api\/spending\/(?<id>\d+)$/, ({ params }) => write(() => deleteSpend(params.id))],
   ['POST', /^\/api\/spending\/undo$/, () => write(undoSpend)],
 
+  // sleep: hours for the night before date (default today)
+  ['GET', /^\/api\/sleep$/, ({ query }) => sleepData(oneOf(query.get('range') ?? 'week', ['week', 'month', 'year'], 'range'))],
+  ['POST', /^\/api\/sleep$/, ({ body }) => {
+    if (typeof body.hours !== 'number' || !(body.hours >= 0 && body.hours <= 24)) throw httpError(400, 'hours must be a number from 0 to 24.');
+    return write(() => logSleep({ hours: body.hours, date: text(body, 'date', { max: 20 }) }));
+  }],
+
   ['POST', /^\/api\/ask$/, ({ body }) => startAsk(body)],
   ['GET', /^\/api\/ask\/(?<job>[^/]+)$/, ({ params }) => {
     const job = jobs.get(params.job);
@@ -309,7 +317,15 @@ if (import.meta.main) {
     assert.equal((await post(`/api/items/${encodeURIComponent(ref)}/done`, {})).status, 200);
     assert.equal(calendarRows(2).find((r) => r.title === tag), undefined);
     assert.equal((await post(`/api/items/${encodeURIComponent(ref)}`, {}, 'DELETE')).status, 200);
+    // sleep: a day in 2001 so real nights are never touched; logging twice replaces
+    assert.equal((await post('/api/sleep', { hours: 25 })).status, 400);
+    assert.equal((await post('/api/sleep', { hours: '7' })).status, 400);
+    assert.equal((await post('/api/sleep', { hours: 7, date: '2001-01-02' })).status, 200);
+    assert.equal((await post('/api/sleep', { hours: 6.5, date: '2001-01-02' })).status, 200);
+    assert.equal(db.prepare("SELECT hours FROM sleep WHERE day = '2001-01-02'").get().hours, 6.5);
+    assert.deepEqual(Object.keys((await (await call('/api/sleep?range=month', { headers: auth })).json()).days).filter((d) => d < '2002'), []);
   } finally {
+    db.prepare("DELETE FROM sleep WHERE day = '2001-01-02'").run();
     db.prepare('DELETE FROM spending WHERE item = ?').run(tag);
     db.prepare('DELETE FROM assignments WHERE title = ?').run(tag);
     db.prepare('DELETE FROM habit_logs WHERE habit_id IN (SELECT id FROM habits WHERE name = ?)').run(tag);

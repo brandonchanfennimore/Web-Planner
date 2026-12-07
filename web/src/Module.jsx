@@ -3,7 +3,7 @@ export default function Module({ title, actions, full, onFull, onMin, gripProps,
   return (
     <section className={`module ${className}${full ? ' full' : ''}`} aria-label={title}>
       <div className="module-head">
-        <button className="grip" aria-label={`Move ${title}`} {...gripProps}>⠿</button>
+        {!full && <button className="grip" aria-label={`Move ${title}`} {...gripProps}>⠿</button>}
         <h2>{title}</h2>
         <div className="actions">
           {actions}

@@ -5,8 +5,10 @@ import Login from './Login.jsx';
 import Digest from './modules/Digest.jsx';
 import Habits from './modules/Habits.jsx';
 import Spending from './modules/Spending.jsx';
+import Sleep from './modules/Sleep.jsx';
 import Feed from './modules/Feed.jsx';
-import Grid, { FullPane, loadOrder } from './Grid.jsx';
+import Grid, { Split, loadOrder } from './Grid.jsx';
+import Settings from './Settings.jsx';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -24,15 +26,15 @@ function Dashboard() {
   // One question per place: usg / coursework show in their feed module, everything in the panel under the bar
   const [asks, setAsks] = useState({});
   const [order, setOrder] = useState(loadOrder);
-  const [full, setFull] = useState(null); // id of the module open full screen
-  const [side, setSide] = useState(() => (localStorage.getItem('side') === 'left' ? 'left' : 'right'));
+  const [full, setFull] = useState(null); // id of the module open full screen (right half of a split)
 
-  // One place that knows every module. gripProps come from the grid (drag) or the full pane (swap sides).
+  // One place that knows every module. gripProps come from the grid (drag); the full-screen one has none.
   function renderModule(id, gripProps, isFull = false) {
     const p = { gripProps, full: isFull, onFull: () => setFull(id), onMin: () => setFull(null) };
     if (id === 'digest') return <Digest {...p} />;
     if (id === 'habits') return <Habits {...p} />;
     if (id === 'spending') return <Spending {...p} />;
+    if (id === 'sleep') return <Sleep {...p} />;
     if (id === 'usg') return <Feed channel="usg" title="USG chat" pending={asks.usg} {...p} />;
     return <Feed channel="coursework" title="Coursework" pending={asks.coursework} {...p} />;
   }
@@ -63,14 +65,14 @@ function Dashboard() {
   return (
     <div className="page">
       <header>
-        <Clock />
-        <WhatsAppStatus />
+        <div className="now"><Clock /><Weather /></div>
         <AskBar onAsk={runAsk} answer={asks.everything} onClose={() => setAsk('everything', null)} />
+        <WhatsAppStatus />
+        <Settings />
       </header>
-      <div className={full ? `split module-${side}` : undefined}>
-        <Grid order={order} hidden={full} onOrder={setOrder} render={renderModule} compact={!!full} />
-        {full && <FullPane side={side} onSide={setSide}>{(grip) => renderModule(full, grip, true)}</FullPane>}
-      </div>
+      {full
+        ? <Split left={<Grid order={order} hidden={full} onOrder={setOrder} render={renderModule} compact />} right={renderModule(full, undefined, true)} />
+        : <div className="board"><Grid order={order} onOrder={setOrder} render={renderModule} /></div>}
       <Toasts />
     </div>
   );
@@ -83,11 +85,54 @@ function Clock() {
     return () => clearInterval(timer);
   }, []);
   return (
-    <div className="clock">
-      <div className="time">{now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</div>
-      <div className="date">{now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</div>
-    </div>
+    <>
+      <span className="time">{now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</span>
+      <span>{now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</span>
+    </>
   );
+}
+
+// Current weather at the browser's location (asked once, then remembered), from Open-Meteo: free, no key.
+// Location refused: says so. Unavailable: shows nothing.
+function sky(code) {
+  if (code === 0) return ['☀️', 'Clear'];
+  if (code <= 2) return ['⛅', 'Partly cloudy'];
+  if (code === 3) return ['☁️', 'Cloudy'];
+  if (code <= 48) return ['🌫️', 'Fog'];
+  if (code <= 57) return ['🌦️', 'Drizzle'];
+  if (code <= 67 || (code >= 80 && code <= 82)) return ['🌧️', 'Rain'];
+  if (code <= 86) return ['🌨️', 'Snow'];
+  return ['⛈️', 'Thunderstorm'];
+}
+function Weather() {
+  const [w, setW] = useState(null);
+  const [blocked, setBlocked] = useState(false);
+  useEffect(() => {
+    let timer;
+    const load = async ({ lat, lon }) => {
+      try {
+        const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit&timezone=auto&forecast_days=1`);
+        const d = await res.json();
+        setW({ temp: d.current.temperature_2m, code: d.current.weather_code, hi: d.daily.temperature_2m_max[0], lo: d.daily.temperature_2m_min[0] });
+      } catch { /* offline or service down: keep the last reading */ }
+    };
+    const start = (loc) => { load(loc); timer = setInterval(() => load(loc), 15 * 60 * 1000); };
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem('loc')); } catch { /* bad JSON: ask again */ }
+    if (Number.isFinite(saved?.lat) && Number.isFinite(saved?.lon)) start(saved);
+    else navigator.geolocation?.getCurrentPosition((p) => {
+      // ~1 km precision is plenty for weather
+      const loc = { lat: +p.coords.latitude.toFixed(2), lon: +p.coords.longitude.toFixed(2) };
+      localStorage.setItem('loc', JSON.stringify(loc));
+      start(loc);
+    }, () => setBlocked(true));
+    return () => clearInterval(timer);
+  }, []);
+  if (blocked) return <span title="Allow location for this site in the browser, then reload">Weather: location blocked</span>;
+  if (!w) return null;
+  const [icon, label] = sky(w.code);
+  const deg = (n) => `${Math.round(n)}°`;
+  return <span title={`${label} · high ${deg(w.hi)} · low ${deg(w.lo)}`}>{icon} {deg(w.temp)}F</span>;
 }
 
 function WhatsAppStatus() {
@@ -110,7 +155,6 @@ function AskBar({ onAsk, answer, onClose }) {
       <form onSubmit={submit} role="search">
         <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="/ask #usg when is the meeting?"
           aria-label="Ask a question. Start with #usg or #coursework to ask that channel." />
-        <button aria-label="Ask">🔍</button>
       </form>
       {answer && (
         <div className="panel" role="status">

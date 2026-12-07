@@ -23,7 +23,7 @@ export const SPEND_TYPES = {
 };
 const $ = (cents) => `$${(cents / 100).toFixed(2)}`;
 
-const dayOf = (date) => {
+export const dayOf = (date) => {
   const when = date ? parseWhen(date, '12pm') : new Date();
   if (when > new Date()) when.setFullYear(when.getFullYear() - 1); // '11/28' = the past one
   return dayKey(when);
