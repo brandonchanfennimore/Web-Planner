@@ -1,5 +1,5 @@
 // Hours slept per night (stored on the day you woke up), drawn as a line over the range. Gaps = nights not logged.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { act, useData } from '../api.js';
 import Module, { dayKey, Range } from '../Module.jsx';
 import { rangeDays } from './Habits.jsx';
@@ -22,7 +22,7 @@ export default function Sleep(props) {
   }
 
   return (
-    <Module title="Sleep" {...props} offline={offline && !data} loading={!data}
+    <Module title="Sleep" className="sleep" {...props} offline={offline && !data} loading={!data}
       actions={<Range value={range} options={['week', 'month', 'year']} onChange={setRange} />}>
       {data && <>
         <p className="total">{lastNight != null ? fmt(lastNight) : '–'} <span className="muted small">last night{avg != null && ` · avg ${fmt(avg)}`}</span></p>
@@ -37,11 +37,23 @@ export default function Sleep(props) {
   );
 }
 
-// Line over days, y from 0 to at least 10h, dashed guide at 8h
-const W = 300, H = 110, L = 22, T = 6, B = 16;
+// Line over days, y from 0 to at least 10h, dashed guide at 8h. Drawn at the box's real pixel size,
+// so it fills the module and the labels keep their size however the module is stretched.
+const L = 26, R = 4, T = 6, B = 16;
 function Chart({ days, values }) {
+  const box = useRef(null);
+  const [size, setSize] = useState(null);
+  useEffect(() => {
+    const ro = new ResizeObserver(([e]) => setSize({ W: e.contentRect.width, H: e.contentRect.height }));
+    ro.observe(box.current);
+    return () => ro.disconnect();
+  }, []);
+  return <div ref={box} className="sleep-chart-box">{size && size.W > 0 && size.H > 0 && <Lines {...size} days={days} values={values} />}</div>;
+}
+
+function Lines({ W, H, days, values }) {
   const top = Math.max(10, ...days.map((k) => values[k] ?? 0));
-  const x = (i) => L + (days.length > 1 ? (i / (days.length - 1)) * (W - L - 4) : 0);
+  const x = (i) => L + (days.length > 1 ? (i / (days.length - 1)) * (W - L - R) : 0);
   const y = (h) => T + (1 - h / top) * (H - T - B);
   let path = '';
   let pen = false;
@@ -53,15 +65,15 @@ function Chart({ days, values }) {
   const dots = days.length <= 31;
   const label = (k) => k.slice(5).replace('-', '/');
   return (
-    <svg className="sleep-chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Hours slept per night, ${days.filter((k) => values[k] != null).length} of ${days.length} nights logged`}>
+    <svg className="sleep-chart" width={W} height={H} role="img" aria-label={`Hours slept per night, ${days.filter((k) => values[k] != null).length} of ${days.length} nights logged`}>
       {[0, 4, 8].map((h) => (
         <g key={h}>
-          <line x1={L} x2={W - 4} y1={y(h)} y2={y(h)} className={h === 8 ? 'guide' : 'grid'} />
+          <line x1={L} x2={W - R} y1={y(h)} y2={y(h)} className={h === 8 ? 'guide' : 'grid'} />
           <text x={L - 4} y={y(h) + 3} textAnchor="end">{h}h</text>
         </g>
       ))}
       <text x={L} y={H - 3}>{label(days[0])}</text>
-      <text x={W - 4} y={H - 3} textAnchor="end">{label(days.at(-1))}</text>
+      <text x={W - R} y={H - 3} textAnchor="end">{label(days.at(-1))}</text>
       <path d={path} className="line" />
       {days.map((k, i) => values[k] != null && (
         <circle key={k} cx={x(i)} cy={y(values[k])} r={dots ? 2.5 : 1.2}><title>{`${label(k)}: ${fmt(values[k])}`}</title></circle>

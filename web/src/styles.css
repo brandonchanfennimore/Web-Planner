@@ -81,16 +81,29 @@ header { display: flex; align-items: center; gap: 24px; padding: 16px 24px; }
 .toast { background: var(--ink); color: var(--bg); border-radius: 12px; padding: 12px 16px; box-shadow: 0 6px 20px var(--shadow); white-space: pre-line; }
 .toast.error { background: var(--bad); color: oklch(1 0 0); }
 
-/* board + grid: 16 x 12 cells filling the window below the header. Each cell (module) spans --w x --h of them,
-   set by its resize handle. Rows past 12 keep the same height and the board scrolls. */
+/* board + grid: 16 x 12 cells filling the window below the header. Each module sits at --x, --y and spans --w x --h,
+   set by dragging its grip and corner (Grid.jsx). Rows past 12 keep the same height and the board scrolls. */
 .board { flex: 1; min-height: 0; overflow: auto; padding: 0 24px 24px; }
 .grid { --gap: 12px; display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); grid-template-rows: repeat(12, minmax(0, 1fr));
-  grid-auto-rows: calc((100% - 11 * var(--gap)) / 12); grid-auto-flow: dense; gap: var(--gap); height: 100%; } /* a definite height, or rows grow to fit their content */
-.grid:not(.compact) .cell { grid-column: span var(--w); grid-row: span var(--h); }
+  grid-auto-rows: calc((100% - 11 * var(--gap)) / 12); gap: var(--gap); height: 100%; } /* a definite height, or rows grow to fit their content */
+.grid:not(.compact) .cell { grid-column: var(--x) / span var(--w); grid-row: var(--y) / span var(--h); }
+.grid.moving { user-select: none; }
+.grid.compact .grip { display: none; }
 .cell { position: relative; min-width: 0; min-height: 0; display: flex; }
-.resize { position: absolute; right: 2px; bottom: 2px; width: 18px; height: 18px; padding: 0; border: none; background: none; cursor: nwse-resize; touch-action: none; opacity: 0; }
-.resize::before { content: ""; position: absolute; right: 4px; bottom: 4px; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); border-bottom-right-radius: 3px; }
-.cell:hover .resize, .resize:focus-visible, .resize:active { opacity: 1; }
+.grid:not(.compact) .ghost { grid-column: var(--x) / span var(--w); grid-row: var(--y) / span var(--h); border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in oklab, var(--accent) 10%, transparent); pointer-events: none; }
+.ghost.bad { border-color: var(--muted); background: none; opacity: 0.6; }
+/* edge handles: a thin bar in the gap, shown when the module is hovered */
+.edge { position: absolute; z-index: 2; padding: 0; border: none; background: none; touch-action: none; opacity: 0; display: flex; align-items: center; justify-content: center; }
+.edge::before { content: ""; border-radius: 2px; background: var(--muted); }
+.edge.l, .edge.r { top: 16px; bottom: 16px; width: 12px; cursor: ew-resize; }
+.edge.l { left: -9px; } .edge.r { right: -9px; }
+.edge.t, .edge.b { left: 16px; right: 16px; height: 12px; cursor: ns-resize; }
+.edge.t { top: -9px; } .edge.b { bottom: -9px; }
+.edge.l::before, .edge.r::before { width: 4px; height: min(48px, 60%); }
+.edge.t::before, .edge.b::before { height: 4px; width: min(48px, 60%); }
+.cell:hover .edge, .edge:focus-visible, .cell.dragging .edge { opacity: 1; }
+.edge:hover::before, .edge:active::before, .edge:focus-visible::before { background: var(--accent); }
+.edge:focus-visible { outline: none; }
 .module { flex: 1; min-width: 0; min-height: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); display: flex; flex-direction: column; overflow: hidden; }
 .module-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 12px 8px; }
 /* title keeps its width; in a narrow module the actions wrap to a second line instead of squeezing it */
@@ -146,8 +159,10 @@ header { display: flex; align-items: center; gap: 24px; padding: 16px 24px; }
 .types { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 
 /* sleep */
-.sleep-chart { display: block; width: 100%; height: auto; margin: 8px 0; overflow: visible; }
-.sleep-chart text { font-size: 8px; fill: var(--muted); }
+.sleep .module-body { display: flex; flex-direction: column; }
+.sleep-chart-box { flex: 1; min-height: 80px; margin: 8px 0; overflow: hidden; }
+.sleep-chart { display: block; }
+.sleep-chart text { font-size: 0.7333rem; fill: var(--muted); }
 .sleep-chart .grid { stroke: var(--line); }
 .sleep-chart .guide { stroke: var(--muted); stroke-dasharray: 3 3; opacity: 0.6; }
 .sleep-chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
@@ -173,7 +188,7 @@ header { display: flex; align-items: center; gap: 24px; padding: 16px 24px; }
 /* split view: the board on the left, the open module filling the right edge to edge; the divider resizes it */
 .split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, var(--left)) 16px minmax(0, 1fr); border-top: 1px solid var(--line); }
 .split .board { padding: 16px 0 24px 24px; }
-.grid.compact { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.grid.compact { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); grid-template-rows: none; grid-auto-rows: minmax(240px, 1fr); }
 .grid.compact .cell.habits { grid-column: 1 / -1; }
 .divider { cursor: col-resize; touch-action: none; display: flex; align-items: center; justify-content: center; }
 .divider::before { content: ""; width: 4px; height: 48px; border-radius: 2px; background: var(--line); }
@@ -189,7 +204,7 @@ header { display: flex; align-items: center; gap: 24px; padding: 16px 24px; }
   .board { padding: 0 16px 16px; }
   .grid, .grid.compact { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: 60dvh; height: auto; }
   .grid:not(.compact) .cell, .grid.compact .cell.habits { grid-column: auto; grid-row: auto; }
-  .resize { display: none; }
+  .edge { display: none; }
   .habit-list { grid-template-columns: minmax(0, 1fr) auto; }
   .habit .squares { grid-column: 1 / -1; grid-row: 2; }
   /* phone: the open module on top, the board below it, one scroll */

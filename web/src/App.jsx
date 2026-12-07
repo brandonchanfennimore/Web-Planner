@@ -7,7 +7,7 @@ import Habits from './modules/Habits.jsx';
 import Spending from './modules/Spending.jsx';
 import Sleep from './modules/Sleep.jsx';
 import Feed from './modules/Feed.jsx';
-import Grid, { Split, loadOrder } from './Grid.jsx';
+import Grid, { Split } from './Grid.jsx';
 import Settings from './Settings.jsx';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -25,7 +25,6 @@ export default function App() {
 function Dashboard() {
   // One question per place: usg / coursework show in their feed module, everything in the panel under the bar
   const [asks, setAsks] = useState({});
-  const [order, setOrder] = useState(loadOrder);
   const [full, setFull] = useState(null); // id of the module open full screen (right half of a split)
 
   // One place that knows every module. gripProps come from the grid (drag); the full-screen one has none.
@@ -71,8 +70,8 @@ function Dashboard() {
         <Settings />
       </header>
       {full
-        ? <Split left={<Grid order={order} hidden={full} onOrder={setOrder} render={renderModule} compact />} right={renderModule(full, undefined, true)} />
-        : <div className="board"><Grid order={order} onOrder={setOrder} render={renderModule} /></div>}
+        ? <Split left={<Grid hidden={full} render={renderModule} compact />} right={renderModule(full, undefined, true)} />
+        : <div className="board"><Grid render={renderModule} /></div>}
       <Toasts />
     </div>
   );
