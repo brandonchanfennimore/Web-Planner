@@ -71,6 +71,18 @@ export function listEvents() {
   return '**📅 Events** (upcoming)\n' + (rows.map((e) => `• ${fmt(e.start)}: **${e.title}**${e.location ? ` @ ${e.location}` : ''}`).join('\n') || 'None.');
 }
 
+// For the website: unfinished tasks and /event items from local midnight today to +days, as plain rows.
+// Same filter as calendarText(range, 'all').
+export function calendarRows(days = 30, now = new Date()) {
+  const start = new Date(now).setHours(0, 0, 0, 0);
+  const [from, to] = [new Date(start).toISOString(), new Date(start + days * 24 * 60 * 60 * 1000).toISOString()];
+  const tasks = db.prepare(`SELECT * FROM assignments WHERE due >= ? AND due < ? AND done = 0 AND (kind IS NULL OR kind != 'Available')`)
+    .all(from, to).map((t) => ({ ref: `t:${t.uid}`, type: typeOf(t), title: t.title, course: t.course || null, location: null, due: t.due }));
+  const events = db.prepare('SELECT * FROM events WHERE start >= ? AND start < ?')
+    .all(from, to).map((e) => ({ ref: `e:${e.id}`, type: 'event', title: e.title, course: null, location: e.location || null, due: e.start }));
+  return [...tasks, ...events].sort((a, b) => a.due.localeCompare(b.due));
+}
+
 // Autocomplete choices matching what you've typed. tasks: undone ones from 30 days back on.
 // type: only that kind ('event' = events only, else tasks of that type).
 export function findItems(query, { events = true, undoneOnly = true, type } = {}) {
@@ -368,6 +380,15 @@ if (import.meta.main) {
   const eref = findItems('zzTest')[0].value;
   assert.throws(() => finishItem(eref));
   deleteItem(eref);
+  // calendarRows: plain rows for the website, today's event shows with type 'event' and a ref
+  const today = new Date();
+  addEvent({ title: 'zzTest cal', date: `${today.getMonth() + 1}/${today.getDate()}`, time: '11:58pm' });
+  const cal = calendarRows(1);
+  const ev = cal.find((r) => r.title === 'zzTest cal');
+  deleteItem(ev.ref);
+  assert.equal(ev.type, 'event');
+  assert.match(ev.ref, /^e:\d+$/);
+  assert.ok(cal.every((r, i) => !i || cal[i - 1].due <= r.due));
   // duplicate check: Brightspace '23500' vs schedule '235', same local day
   const due = new Date(2026, 11, 10, 23, 59).toISOString();
   assert.ok(isDuplicate({ title: 'Project 3', course: 'CSCI 235', due }, [{ title: 'Project 3: Linked Lists', course: 'CSCI 23500', due }]));

@@ -164,6 +164,21 @@ export function habitsList(now = new Date()) {
   }).join('\n');
 }
 
+// First day ('YYYY-MM-DD') of each range: day = today, week = last 7 days, month = this month, year = last 52 weeks
+export const rangeStart = (range, now = new Date()) =>
+  ({ day: dayKey(now), week: dayKey(lastWeek(now)[0]), month: dayKey(now).slice(0, 7) + '-01', year: dayKey(yearStart(52, now)) })[range];
+
+// For the website: plain data, the page draws the squares
+export function habitsData(range = 'month', now = new Date()) {
+  const from = rangeStart(range, now);
+  const to = dayKey(now);
+  return db.prepare('SELECT * FROM habits ORDER BY name').all().map((h) => {
+    const c = counts(h.id);
+    const days = Object.fromEntries(Object.entries(c).filter(([d]) => d >= from && d <= to));
+    return { name: h.name, goal: h.goal, streak: streak(h, now), today: c[to] ?? 0, days };
+  });
+}
+
 // Self-check: node --env-file=.env habits.js (uses a throwaway habit, then deletes it)
 if (import.meta.main) {
   const assert = (await import('node:assert')).strict;
@@ -184,6 +199,11 @@ if (import.meta.main) {
     assert.match(view(find(name), 'week'), /\n( +[·░▒▓█]){7}\n/);
     assert.match(view(find(name), 'month'), /Su Mo Tu We Th Fr Sa\n/);
     assert.match(viewHabit('*', 'day'), new RegExp(name));
+    const d = habitsData('week').find((x) => x.name === name);
+    assert.equal(d.goal, 2);
+    assert.equal(d.today, 0);
+    assert.ok(Object.keys(d.days).length > 0 && Object.keys(d.days).every((k) => k >= rangeStart('week')));
+    assert.equal(rangeStart('month', new Date(2026, 11, 5, 12)), '2026-12-01');
     const map = heatmap(find(name), 26);
     console.log(map);
     assert.equal(map.split('\n').filter((l) => /^(   |Mon|Wed|Fri) [·░▒▓█ ]{26}$/.test(l)).length, 7);

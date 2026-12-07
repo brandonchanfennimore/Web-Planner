@@ -4,6 +4,7 @@ import { classChatDigest, connectWhatsApp, dailyDigest, stopWhatsApp, runDigest 
 import { notify } from './notify.js';
 import { recheckResources, startDiscordBot } from './discordbot.js';
 import { checkUsgSheet } from './usgsheet.js';
+import { startWebServer } from './web.js';
 
 // WhatsApp's library sometimes throws stray background errors (e.g. "Execution context was
 // destroyed" when a logout reloads the page). Log them instead of crashing the whole bot.
@@ -71,3 +72,4 @@ async function shutdown() {
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, shutdown);
 
 startDiscordBot();
+startWebServer(); // website API on 127.0.0.1:WEB_PORT; stays off (logged) if WEB_PASSWORD is missing

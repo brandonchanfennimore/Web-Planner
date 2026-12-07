@@ -7,7 +7,8 @@
     "start": "node --env-file=.env index.js",
     "test:discord": "node --env-file=.env notify.js",
     "check:brightspace": "node --env-file=.env brightspace.js",
-    "wa:digest": "node --env-file=.env whatsapp.js"
+    "wa:digest": "node --env-file=.env whatsapp.js",
+    "check:web": "node --env-file=.env web.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

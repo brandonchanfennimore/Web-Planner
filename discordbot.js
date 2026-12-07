@@ -24,7 +24,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'no
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { summarizeSince, wa, connectWhatsApp, groups, groupsCommand, pauseWhatsApp } from './whatsapp.js';
-import { chunk, notify } from './notify.js';
+import { chunk, notify, sourceOf } from './notify.js';
 import { ask } from './ask.js';
 import { addCourse, addEvent, addFound, addResource, addTask, courseText, coursesListText, editCourse, removeCourse, refreshResource, abandonItem, deleteItem, editItem, findCourses, findItems, finishItem, listEvents, listTasks, scanResource } from './add.js';
 import { db } from './db.js';
@@ -480,7 +480,11 @@ export function startDiscordBot() {
 
       if (i.commandName === 'ask') {
         const q = i.options.getString('question');
-        const [first, ...rest] = chunk(`❓ **${q}**\n${await ask(q, scopeOf(i.channelId), i.channelId)}`);
+        const scope = scopeOf(i.channelId);
+        const text = `❓ **${q}**\n${await ask(q, scope, i.channelId)}`;
+        // Saved so the website's feed for this channel shows it; the reply below is the only Discord post
+        db.prepare('INSERT INTO alerts (source, kind, text) VALUES (?, ?, ?)').run(sourceOf(scope), 'ask', text);
+        const [first, ...rest] = chunk(text);
         await i.editReply({ content: first, allowedMentions: { parse: [] } });
         for (const part of rest) await i.followUp({ content: part, allowedMentions: { parse: [] } });
         return;

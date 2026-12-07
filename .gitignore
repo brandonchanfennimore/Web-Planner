@@ -14,3 +14,11 @@ qr.png
 
 # /update: which channel to report "back online" in after a restart
 .update-pending
+
+# superpowers plan workspaces (ledgers)
+.superpowers/
+
+# website build
+web/node_modules/
+web/dist/
+.gstack/

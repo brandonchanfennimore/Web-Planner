@@ -2,7 +2,7 @@
 // Money is stored in cents so totals never pick up float rounding errors.
 import { db } from './db.js';
 import { parseWhen } from './add.js';
-import { dayKey, lastWeek, monthGrid, weekGrid, yearGrid, yearStart } from './habits.js';
+import { dayKey, monthGrid, rangeStart, weekGrid, yearGrid } from './habits.js';
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS spending (
@@ -77,8 +77,7 @@ export function listSpending(range = 'month', now = new Date()) {
 }
 
 function inRange(range, now) {
-  const start = { day: dayKey(now), week: dayKey(lastWeek(now)[0]), month: dayKey(now).slice(0, 7) + '-01', year: dayKey(yearStart(52, now)) }[range];
-  const rows = db.prepare('SELECT * FROM spending WHERE day >= ? AND day <= ? ORDER BY day, id').all(start, dayKey(now));
+  const rows = db.prepare('SELECT * FROM spending WHERE day >= ? AND day <= ? ORDER BY day, id').all(rangeStart(range, now), dayKey(now));
   const label = { day: 'Today', week: 'Last 7 days', month: now.toLocaleDateString('en-US', { month: 'long' }), year: 'Last 52 weeks' }[range];
   return { rows, label };
 }
@@ -101,6 +100,23 @@ export function spendingView(range = 'month', now = new Date()) {
   return `${head}\n${grid}\n${types}\nDarkest = your biggest day (${$(full)}).`;
 }
 
+// For the website: totals and rows in cents, the page formats them. Purchases newest first.
+export function spendingData(range = 'month', now = new Date()) {
+  const { rows, label } = inRange(range, now);
+  const sum = (list) => list.reduce((a, r) => a + r.cents, 0);
+  const perType = {};
+  const perDay = {};
+  for (const r of rows) {
+    perType[r.type] = (perType[r.type] ?? 0) + r.cents;
+    perDay[r.day] = (perDay[r.day] ?? 0) + r.cents;
+  }
+  return {
+    range, label, total: sum(rows), need: sum(rows.filter((r) => r.need)), want: sum(rows.filter((r) => !r.need)), perType, perDay,
+    purchases: rows.reverse().map((r) => ({ id: r.id, item: r.item, cents: r.cents, type: r.type, need: !!r.need, day: r.day })),
+    types: SPEND_TYPES,
+  };
+}
+
 // Self-check: node --env-file=.env spending.js (adds test rows, checks views, then deletes them)
 if (import.meta.main) {
   const assert = (await import('node:assert')).strict;
@@ -110,6 +126,11 @@ if (import.meta.main) {
     addSpend({ item: tag, price: 12.5, type: 'tech', need: 'want' });
     assert.match(addSpend({ item: tag, price: 0, type: 'tech', need: 'want' }), /more than/);
     assert.match(spendingView('day'), new RegExp(tag));
+    const s = spendingData('day');
+    assert.equal(s.purchases.filter((p) => p.item === tag).length, 2);
+    assert.equal(s.total, s.need + s.want);
+    assert.equal(typeof s.purchases[0].need, 'boolean');
+    assert.equal(s.types.grocery, '🛒');
     for (const r of ['week', 'month', 'year']) assert.match(spendingView(r), /█/); // the biggest day is always darkest
     assert.match(spendingView('month'), /Su Mo Tu We Th Fr Sa\n/);
     console.log(spendingView('week'));

@@ -8,7 +8,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { readFileSync, rmSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { db } from './db.js';
-import { alert, notify } from './notify.js';
+import { alert, notify, sourceOf } from './notify.js';
 import { calendarText, dueText, fmt, setSetting, setting } from './brightspace.js';
 
 const { Client, LocalAuth } = wwebjs;
@@ -462,8 +462,8 @@ export async function summarizeSince(hours = 24, scope = 'whatsapp') {
     text += '\nNo messages in the watched chats.';
   }
 
-  // Saved for the dashboard; the caller decides where to show it (webhook or /summary reply)
-  db.prepare('INSERT INTO alerts (source, kind, text) VALUES (?, ?, ?)').run('summary', 'on-demand', text);
+  // Saved under the scope's channel, so the website's #usg / #coursework feed shows it like Discord does
+  db.prepare('INSERT INTO alerts (source, kind, text) VALUES (?, ?, ?)').run(sourceOf(scope), 'summary', text);
   return text;
 }
 
@@ -478,6 +478,12 @@ if (import.meta.main) {
   assert.equal(myPart(tasks, mine), '@111 book the room\n- confirm by 5pm');
   assert.equal(myPart('@222 and @111: set up chairs', mine), '@222 and @111: set up chairs');
   assert.equal(myPart('@222 do this', mine), '@222 do this'); // not found: whole message
+  const before = db.prepare('SELECT max(id) m FROM alerts').get().m ?? 0;
+  await summarizeSince(0, 'school'); // 0 hours: no messages, no Claude call
+  const row = db.prepare('SELECT * FROM alerts WHERE id > ?').get(before);
+  db.prepare("DELETE FROM alerts WHERE id > ? AND kind = 'summary' AND text LIKE '📋 **Class chat recap, last 0h**%'").run(before); // only the test's row: safe with the bot running
+  assert.equal(row.source, 'brightspace');
+  assert.equal(row.kind, 'summary');
   if (process.argv[2] === 'unit') { console.log('whatsapp unit ok'); process.exit(0); }
   console.log('messages summarized:', await runDigest());
 }

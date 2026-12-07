@@ -40,6 +40,9 @@ export async function notify(text, source, ping = false) {
   }
 }
 
+// alerts.source for something answered in a scope: #usg / #coursework feed, or #everything
+export const sourceOf = (scope) => ({ whatsapp: 'whatsapp', school: 'brightspace' })[scope] ?? 'everything';
+
 // Save to the database first (so nothing is lost if Discord is down), then post.
 export async function alert(source, kind, text, ping = false) {
   const { db } = await import('./db.js');
@@ -54,6 +57,10 @@ if (import.meta.main) {
   const long = ('x'.repeat(1500) + '\n').repeat(3);
   assert.ok(chunk(long).every((p) => p.length <= LIMIT));
   assert.equal(chunk('y'.repeat(4500)).join(''), 'y'.repeat(4500));
+  assert.equal(sourceOf('whatsapp'), 'whatsapp');
+  assert.equal(sourceOf('school'), 'brightspace');
+  assert.equal(sourceOf('all'), 'everything');
+  if (process.argv[2] === 'unit') { console.log('notify unit ok'); process.exit(0); }
 
   await notify(`✅ Test from your notifier bot — ${new Date().toLocaleString()}`);
   console.log('Sent. Check Discord.');
