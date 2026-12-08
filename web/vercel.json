@@ -1,5 +1,5 @@
 {
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://FUNNEL-HOST.ts.net/api/:path*" }
+    { "source": "/api/:path*", "destination": "https://desktop-kufhc4s.taile2e4bb.ts.net/api/:path*" }
   ]
 }

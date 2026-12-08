@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import '@fontsource-variable/inter';
+import 'allo-font/friendly'; // Allo (variable weight, roundness 50), SIL OFL
 import '@/styles/globals.css'; // BoardUI: Tailwind, tokens, type scale
 import { DirectionProvider } from '@/components/foundations/direction/direction';
 import App from './App.jsx';

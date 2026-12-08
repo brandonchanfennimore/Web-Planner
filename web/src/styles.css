@@ -3,7 +3,7 @@
    and the accent (Settings.jsx) follow automatically. In @layer components: Tailwind utilities still win. */
 @layer components {
 :root {
-  --font-inter: "Inter Variable";
+  --font-sans: "Allo", ui-sans-serif, system-ui, sans-serif; /* Allo replaces BoardUI's Inter */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1); /* BoardUI's ease-out for movement */
   --accent: var(--color-accent-500);
   --ink: var(--color-text-primary);
