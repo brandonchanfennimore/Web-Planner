@@ -100,14 +100,15 @@ header { display: flex; align-items: center; gap: 24px; padding: 16px 24px; }
 .item { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; }
 .item-text { flex: 1; min-width: 0; }
 
-/* habits: compact GitHub-style squares, stronger accent = closer to the goal */
+/* habits: rounded day squares under weekday letters, stronger accent = closer to the goal, × = missed */
 /* one shared grid (subgrid rows) so names line up and are only as wide as the longest one */
-.habit-list { display: grid; grid-template-columns: fit-content(220px) minmax(0, 1fr) auto; column-gap: 12px; row-gap: 1px; } /* row gap = the 1px gap between squares */
+.habit-list { display: grid; grid-template-columns: fit-content(220px) minmax(0, 1fr) auto; column-gap: 16px; row-gap: 12px; }
 .habit { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; padding: 0; line-height: 1.2; }
 .habit-list.multi { grid-template-columns: repeat(var(--cols), fit-content(180px) max-content max-content); }
 .habit-list.multi .habit { grid-column: span 3; }
 .habit-list.multi .stepper { margin-inline-end: 12px; } /* + the 12px column gap: units sit 24px apart, their parts 12px */
-.habit-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.habit-name { display: flex; flex-direction: column; min-width: 0; }
+.habit-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stepper { display: inline-flex; align-items: center; background: var(--soft); border-radius: 6px; padding: 1px; font-size: var(--text-caption-1-medium); }
 .stepper button { padding: 0 8px; line-height: 1.4; border-radius: 5px; cursor: pointer; color: var(--color-text-secondary); transition: background-color 150ms ease; }
 .stepper button:active:not(:disabled) { background: var(--color-background-tertiary-default); }
@@ -124,7 +125,20 @@ header { display: flex; align-items: center; gap: 24px; padding: 16px 24px; }
 .sq.s2 { background: color-mix(in oklab, var(--accent) 55%, var(--sq-empty)); }
 .sq.s3 { background: color-mix(in oklab, var(--accent) 80%, var(--sq-empty)); }
 .sq.s4 { background: var(--accent); }
-.sq.today { outline: 1.5px solid var(--ink); outline-offset: 1px; cursor: pointer; }
+.sq.today { cursor: pointer; }
+.squares.year .sq.today { outline: 1.5px solid var(--ink); outline-offset: 1px; } /* year has no weekday header to mark today */
+/* week and month: bigger rounded squares; --sq sizes the squares and their weekday letters alike */
+.habit-list .squares.week { --sq: 26px; gap: 5px; }
+.habit-list .squares.month { --sq: 18px; gap: 3px; }
+.habit-list .squares:is(.week, .month) { flex-wrap: nowrap; }
+.habit-list :is(.week, .month) .sq { width: var(--sq); height: var(--sq); border-radius: calc(var(--sq) * .28); position: relative; }
+.squares.days { align-self: end; margin-bottom: -4px; }
+.squares.days span { width: var(--sq); text-align: center; font-size: var(--text-caption-2-medium); color: var(--color-text-tertiary); }
+.squares.days .now { color: var(--ink); font-weight: 700; }
+/* missed day: a × drawn from two thin bars, muted so met days stay the focus */
+.sq.miss::before, .sq.miss::after { content: ""; position: absolute; inset: 50% 25%; height: 1.5px; margin-top: -0.75px; border-radius: 1px;
+  background: color-mix(in oklab, var(--ink) 35%, transparent); rotate: 45deg; }
+.sq.miss::after { rotate: -45deg; }
 
 /* spending + sleep headline numbers */
 .total .empty-val { font-size: var(--text-headline-medium); font-weight: 500; color: var(--color-text-secondary); letter-spacing: 0; }
@@ -198,7 +212,7 @@ header { display: flex; align-items: center; gap: 24px; padding: 16px 24px; }
 
 /* touch: bigger targets; habit rows loosen so -1 / +1 are thumb-sized (mouse keeps the tight rows) */
 @media (pointer: coarse) {
-  .habit-list { row-gap: 6px; }
+  .habit-list { row-gap: 16px; }
   .stepper button { min-width: 44px; min-height: 44px; }
   .row-action, .row-menu, .module-head .actions button { min-width: 44px; min-height: 44px; }
   .grip { width: 44px; height: 44px; } /* thumb-sized */
@@ -224,6 +238,8 @@ header { display: flex; align-items: center; gap: 24px; padding: 16px 24px; }
   .edge { display: none; }
   .habit-list { grid-template-columns: minmax(0, 1fr) auto; }
   .habit .squares { grid-column: 1 / -1; grid-row: 2; }
+  .habit-list .squares:is(.week, .month) { flex-wrap: wrap; } /* a month doesn't fit one phone-width line */
+  .squares.days { display: none; } /* squares wrap under the name here, so letters can't line up with them */
   /* phone: the open module on top, the board below it, one scroll */
   .split { display: flex; flex-direction: column; overflow: auto; }
   .split .fullpane { order: -1; flex: none; height: 75dvh; border-left: none; border-bottom: 1px solid var(--hair); }
