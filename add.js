@@ -193,10 +193,12 @@ export const sameCourse = (a = '', b = '') => {
   return x && y ? x.startsWith(y) || y.startsWith(x) : a.trim().toLowerCase() === b.trim().toLowerCase();
 };
 // 'Project 3: Linked Lists' -> 'project|3', '8.3 Homework- Series' -> 'homework|8.3'. Numbers matter: HW 8.3 isn't HW 8.4.
-const titleKey = (t) => `${t.toLowerCase().match(/[a-z]+/)?.[0]}|${(t.match(/\d+(\.\d+)?/g) ?? []).join(',')}`;
+// Course codes in titles ('CS235 Final', 'CSCI 235 Exam') are dropped first: the course is compared separately.
+const bare = (t) => t.replace(/\b[a-z]{2,4} ?\d{3,5}\b/gi, '').trim().toLowerCase() || t.toLowerCase(); // title was only a code: keep it
+const titleKey = (t) => `${bare(t).match(/[a-z]+/)?.[0]}|${(bare(t).match(/\d+(\.\d+)?/g) ?? []).join(',')}`;
 // Already on the list: same course, same day, and the titles look alike (same word + numbers, or one contains the other)
 export const isDuplicate = (item, rows) => rows.some((r) => sameCourse(item.course, r.course) && dayOf(r.due) === dayOf(item.due) &&
-  (titleKey(item.title) === titleKey(r.title) || r.title.toLowerCase().includes(item.title.toLowerCase()) || item.title.toLowerCase().includes(r.title.toLowerCase())));
+  (titleKey(item.title) === titleKey(r.title) || bare(r.title).includes(bare(item.title)) || bare(item.title).includes(bare(r.title))));
 
 // Returns upcoming items found in the resource that aren't already in assignments (Brightspace or added).
 export async function scanResource(id) {
@@ -401,6 +403,7 @@ if (import.meta.main) {
   const due = new Date(2026, 11, 10, 23, 59).toISOString();
   assert.ok(mentionsDue('Exam 2 is on Thursday') && mentionsDue('HW due friday') && !mentionsDue('see you at lunch') && !mentionsDue('latest results'));
   assert.ok(isDuplicate({ title: 'Project 3', course: 'CSCI 235', due }, [{ title: 'Project 3: Linked Lists', course: 'CSCI 23500', due }]));
+  assert.ok(isDuplicate({ title: 'Final Exam', course: 'CSCI 235', due }, [{ title: 'CS235 Final', course: 'CS 235', due }]));
   assert.ok(!isDuplicate({ title: 'Quiz 3', course: 'CSCI 235', due }, [{ title: 'Project 3', course: 'CSCI 23500', due }]));
   assert.ok(!isDuplicate({ title: 'Project 3', course: 'MATH 160', due }, [{ title: 'Project 3', course: 'CSCI 23500', due }]));
   // WebAssign: several homeworks due the same night, no course
