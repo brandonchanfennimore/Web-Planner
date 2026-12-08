@@ -100,6 +100,23 @@ header { display: flex; align-items: center; gap: 24px; padding: 16px 24px; }
 .item { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; }
 .item-text { flex: 1; min-width: 0; }
 
+/* calendar: 7-column month grid, dots (or titled chips full screen) coloured by type */
+.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.cal-dow { text-align: center; padding-bottom: 4px; }
+.cal-day { display: flex; flex-direction: column; align-items: stretch; gap: 2px; min-height: 44px; padding: 4px; border-radius: 8px;
+  text-align: start; color: var(--color-text-primary); transition: background-color 150ms ease; }
+.module.full .cal-day { min-height: 88px; }
+.cal-day:hover:not(:disabled), .cal-day.picked { background: var(--color-background-secondary-default); }
+.cal-day:disabled { color: var(--color-text-placeholder); }
+.cal-day:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--color-border-focus-ring); }
+.cal-day.today > span:first-child { color: var(--color-accent-600); font-weight: 600; }
+.cal-dots { display: flex; flex-wrap: wrap; gap: 3px; }
+.cal-dots i, .cal-legend i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+.cal-chip { font-size: 11px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  padding-inline-start: 4px; border-inline-start: 2px solid var(--c); }
+.cal-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; }
+.cal-legend i { margin-inline-end: 4px; }
+
 /* habits: rounded day squares under weekday letters, stronger accent = closer to the goal, × = missed */
 /* one shared grid (subgrid rows) so names line up and are only as wide as the longest one */
 .habit-list { display: grid; grid-template-columns: fit-content(220px) minmax(0, 1fr) auto; column-gap: 16px; row-gap: 6px; }

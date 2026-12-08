@@ -3,9 +3,9 @@
 // divider. Arrow keys work on grip and edges. Modules never overlap; nothing fills gaps. Saved in localStorage.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-export const IDS = ['digest', 'habits', 'spending', 'sleep', 'usg', 'coursework'];
+export const IDS = ['digest', 'calendar', 'habits', 'spending', 'sleep', 'usg', 'coursework'];
 const COLS = 16, ROWS = 12;
-const DEFAULT_SIZE = { digest: [4, 8], habits: [12, 4], spending: [4, 4], sleep: [4, 4], usg: [4, 4], coursework: [4, 4] };
+const DEFAULT_SIZE = { digest: [4, 8], calendar: [6, 8], habits: [12, 4], spending: [4, 4], sleep: [4, 4], usg: [4, 4], coursework: [4, 4] };
 
 // Rects are { x, y, w, h } in cells, x and y from 1
 const overlaps = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;

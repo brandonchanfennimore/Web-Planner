@@ -10,6 +10,7 @@ import { Toaster } from '@/components/base/toast/toast';
 import { parseAsk, renderMarkdown } from './text.js';
 import Login from './Login.jsx';
 import Digest from './modules/Digest.jsx';
+import Calendar from './modules/Calendar.jsx';
 import Habits from './modules/Habits.jsx';
 import Spending from './modules/Spending.jsx';
 import Sleep from './modules/Sleep.jsx';
@@ -38,6 +39,7 @@ function Dashboard() {
   function renderModule(id, gripProps, isFull = false) {
     const p = { gripProps, full: isFull, onFull: () => setFull(id), onMin: () => setFull(null) };
     if (id === 'digest') return <Digest {...p} />;
+    if (id === 'calendar') return <Calendar {...p} />;
     if (id === 'habits') return <Habits {...p} />;
     if (id === 'spending') return <Spending {...p} />;
     if (id === 'sleep') return <Sleep {...p} />;

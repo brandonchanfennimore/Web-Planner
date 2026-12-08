@@ -94,6 +94,18 @@ db.exec(`
     value TEXT
   );
 
+  -- Brightspace announcements, read from each course's Announcements RSS feed (BRIGHTSPACE_NEWS in .env)
+  CREATE TABLE IF NOT EXISTS announcements (
+    id         TEXT PRIMARY KEY,    -- the feed's guid (or link)
+    feed       TEXT NOT NULL,       -- short hash of the feed URL (the URL itself holds a token)
+    course     TEXT,
+    title      TEXT NOT NULL,
+    link       TEXT,
+    posted     TEXT,                -- ISO UTC time
+    body       TEXT,
+    first_seen TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+  );
+
   CREATE TABLE IF NOT EXISTS keywords (
     word     TEXT PRIMARY KEY COLLATE NOCASE,
     source   TEXT,                  -- e.g. 'spreadsheet'

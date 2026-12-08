@@ -1,5 +1,5 @@
 // Main program: npm start
-import { checkBrightspace } from './brightspace.js';
+import { checkAnnouncements, checkBrightspace } from './brightspace.js';
 import { classChatDigest, connectWhatsApp, dailyDigest, stopWhatsApp, runDigest } from './whatsapp.js';
 import { notify } from './notify.js';
 import { recheckResources, startDiscordBot } from './discordbot.js';
@@ -33,6 +33,12 @@ const digest = () => safely('WhatsApp digest', runDigest);
 
 brightspace();
 setInterval(brightspace, BRIGHTSPACE_EVERY_HOURS * HOUR);
+// Announcements: hourly, since professors post time-sensitive things there
+const announcements = () => safely('Brightspace announcements', checkAnnouncements, process.env.BRIGHTSPACE_NEWS);
+if (process.env.BRIGHTSPACE_NEWS) {
+  announcements();
+  setInterval(announcements, HOUR);
+}
 const usgSheet = () => safely('USG sheet check', checkUsgSheet);
 usgSheet();
 setInterval(usgSheet, BRIGHTSPACE_EVERY_HOURS * HOUR);

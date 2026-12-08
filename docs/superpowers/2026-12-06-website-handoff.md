@@ -116,3 +116,46 @@ Expected last lines: `notify unit ok`, `whatsapp unit ok`, `habits ok`, `spendin
 - [ ] Daily digest shows 7 days, and 30 only in full screen; the spec said 30. Change `days` in `Digest.jsx` if you want 30 always.
 - [ ] `WEB_PASSWORD` check accepts 16+ characters, while the docs say to use 32+.
 - [ ] Old `/summary` rows saved before this change (source `summary`) don't appear in any feed. Only new ones do.
+
+## Update 2026-12-08: Calendar module + Brightspace announcements
+
+Built on the Mac. **Not committed yet.** Commit and push from the Mac, then `git pull` on the PC.
+
+### What changed
+
+- **Calendar module** (`web/src/modules/Calendar.jsx`, new).
+  - A 6-week Mon–Sun grid starting this week. It uses the same `/api/calendar` data as the Daily digest: assignments, tasks, exams, quizzes, projects and events.
+  - Normal size shows coloured dots, one per item. Full screen shows titles. A legend sits under the grid.
+  - Click a day to list its items, with the same check off / abandon / delete row as the digest (`Row` is now exported from `Digest.jsx`).
+  - Registered in `App.jsx` and in `Grid.jsx` (`IDS`, default size 6×8). Styles are under `/* calendar */` in `web/src/styles.css`.
+  - Checked in a browser on the Mac with test items (since deleted). `vite build` passes.
+- **Brightspace announcements** (`brightspace.js` → `checkAnnouncements`, `rssItems`, `plain`).
+  - The calendar ICS has no announcements, so the bot now reads each course's Announcements RSS feed.
+  - It runs hourly from `index.js`, only when `BRIGHTSPACE_NEWS` is set.
+  - Each new announcement posts to #coursework with a ping (full text up to 1500 characters, plus the link). It is saved in `alerts`, so the website's Coursework feed shows it too.
+  - New table `announcements` in `db.js`, created automatically.
+  - The first read of each feed saves the old posts without posting them.
+  - Error messages never include the feed URL, because the URL holds a login token.
+  - The parser self-check passes: `node brightspace.js` runs the asserts before its live checks.
+- `.env.example`: added `BRIGHTSPACE_NEWS=`.
+
+### To do on the PC
+
+1. `git pull`, then run `npm install` in `web/`. On the Mac, the build failed until `npm install` added the missing `allo-font` package.
+2. Get each course's announcements RSS link: course home page → Announcements widget menu (⋯ or ▾) → **RSS**. Copy the link it opens.
+3. Add all the links to the PC's `.env` on one line, separated by spaces:
+   `BRIGHTSPACE_NEWS=https://.../d2l/le/news/rss/<id>/course?token=... https://...`
+   Treat these links like passwords: each one holds a token.
+4. `/restart` in Discord. The log should show `Brightspace announcements ok: 0` on the first run, because old posts are saved silently.
+5. If a course has no RSS option, the school may have turned it off. Take a screenshot of the widget menu and continue from there.
+
+### Still to check on the PC
+
+- [ ] `node --env-file=.env brightspace.js` passes and prints `announcements posted: 0`.
+- [ ] A new announcement appears in Discord #coursework within an hour, and in the website's Coursework feed.
+- [ ] The Calendar module shows real Brightspace items, with the right colours for exams, quizzes and projects.
+- [ ] Note: `WEB_PORT` on the PC is `8788` (8787 is the headroom proxy). Tailscale Funnel and `vite` must point at 8788: `sudo tailscale funnel --bg 8788`, `API=http://localhost:8788 npm run dev`.
+
+### Prompt to continue on the PC
+
+> Read docs/superpowers/2026-12-06-website-handoff.md, section "Update 2026-12-08". I pulled the code. Help me finish "To do on the PC" and the checks under it.

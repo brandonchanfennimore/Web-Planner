@@ -73,6 +73,59 @@ export async function checkBrightspace() {
   return changes.length;
 }
 
+// ---------- Announcements ----------
+// The calendar feed has no announcements, so read each course's Announcements RSS feed instead
+// (course home > Announcements widget menu > RSS). BRIGHTSPACE_NEWS = those URLs, separated by spaces or commas.
+const decode = (s = '') => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+  .replace(/&(lt|gt|quot|apos|nbsp|#\d+|#x[\da-f]+);/gi, (m, e) =>
+    ({ lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' })[e.toLowerCase()]
+    ?? String.fromCodePoint(e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : Number(e.slice(1))))
+  .replace(/&amp;/g, '&');
+// HTML -> readable text: line breaks kept, tags dropped
+export const plain = (html = '') => decode(html
+  .replace(/<br\s*\/?>|<\/(p|div|li|h\d)>/gi, '\n').replace(/<li[^>]*>/gi, '• ').replace(/<[^>]+>/g, ''))
+  .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n\n').trim();
+
+// ponytail: regex RSS reader, fine for Brightspace's flat feed; swap for an XML parser if feeds get exotic
+export function rssItems(xml) {
+  const tagOf = (block, name) => decode(block.match(new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`, 'i'))?.[1] ?? '').trim();
+  const channel = tagOf(xml.split(/<item[\s>]/i)[0], 'title');
+  return [...xml.matchAll(/<item[\s>][\s\S]*?<\/item>/gi)].map(([b]) => {
+    const date = new Date(tagOf(b, 'pubDate'));
+    return {
+      id: tagOf(b, 'guid') || tagOf(b, 'link') || tagOf(b, 'title'), channel,
+      title: tagOf(b, 'title'), link: tagOf(b, 'link'), body: plain(tagOf(b, 'description')),
+      posted: Number.isNaN(date.getTime()) ? null : date.toISOString(),
+    };
+  });
+}
+
+export async function checkAnnouncements() {
+  const urls = (process.env.BRIGHTSPACE_NEWS ?? '').split(/[\s,]+/).filter(Boolean);
+  const getOld = db.prepare('SELECT 1 FROM announcements WHERE id = ?');
+  const seen = db.prepare('SELECT 1 FROM announcements WHERE feed = ? LIMIT 1');
+  const save = db.prepare('INSERT INTO announcements (id, feed, course, title, link, posted, body) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  let posted = 0;
+  for (const [n, url] of urls.entries()) {
+    const res = await fetch(url);
+    // never put the URL in the error: it carries your login token
+    if (!res.ok) throw new Error(`announcement feed ${n + 1} returned ${res.status}`);
+    const feed = createHash('sha1').update(url).digest('hex').slice(0, 12);
+    const firstRun = !seen.get(feed); // first read of a feed: save its old posts silently
+    for (const a of rssItems(await res.text()).reverse()) { // oldest first, so Discord reads in order
+      if (!a.id || getOld.get(a.id)) continue;
+      const course = courseCode(a.channel);
+      save.run(a.id, feed, course, a.title, a.link, a.posted, a.body);
+      if (firstRun) continue;
+      const body = a.body.length > 1500 ? `${a.body.slice(0, 1500)}…` : a.body;
+      await alert('brightspace', 'announcement',
+        `📣 **${course}: ${a.title}**${a.posted ? ` (${fmt(a.posted)})` : ''}\n${body}${a.link ? `\n<${a.link}>` : ''}`, true);
+      posted++;
+    }
+  }
+  return posted;
+}
+
 // Brightspace has no item type, so guess from the title. Whole words only ("Examples" isn't an exam).
 export function tag(title) {
   if (/\b(exams?|examination|midterm|test)\b/i.test(title)) return '📝 EXAM ';
@@ -184,5 +237,14 @@ if (import.meta.main) {
   for (const t of ['Quiz 0', 'Q7:  Complete Quiz 7']) assert.equal(tag(t), '❓ QUIZ ', t);
   for (const t of ['4.1 – Definition and Examples', 'Quizlet (Chapter 6)', 'Assignment 3']) assert.equal(tag(t), '', t);
 
+  const rss = `<rss><channel><title>2026 FA CSCI 23500 01 [1234] Software Analysis</title>
+    <item><title>Exam moved &amp; room change</title><link>https://x/d2l/le/news/1</link><guid>n1</guid>
+    <pubDate>Mon, 07 Dec 2026 15:00:00 GMT</pubDate><description>&lt;p&gt;Exam is &lt;b&gt;Thursday&lt;/b&gt;.&lt;/p&gt;&lt;p&gt;Room 118&amp;nbsp;HN&lt;/p&gt;</description></item>
+    <item><title><![CDATA[Office hours]]></title><guid>n2</guid><pubDate>junk</pubDate></item></channel></rss>`;
+  const [a1, a2] = rssItems(rss);
+  assert.equal(courseCode(a1.channel), 'CSCI 23500');
+  assert.deepEqual([a1.id, a1.title, a1.posted, a1.body], ['n1', 'Exam moved & room change', '2026-12-07T15:00:00.000Z', 'Exam is Thursday.\nRoom 118 HN']);
+  assert.deepEqual([a2.title, a2.posted, a2.body], ['Office hours', null, '']);
+  if (process.env.BRIGHTSPACE_NEWS) console.log('announcements posted:', await checkAnnouncements());
   console.log('changes posted:', await checkBrightspace());
 }

@@ -44,7 +44,7 @@ export default function Digest(props) {
   );
 }
 
-function Row({ item, i }) {
+export function Row({ item, i }) {
   const time = new Date(item.due).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   const isEvent = item.type === 'event';
   const Mark = ICON[item.type];
