@@ -75,7 +75,7 @@ export default function Habits(props) {
         {/* weekday letters over the squares, one header per column of habits; today's is bold */}
         {range !== 'year' && n > 0 && Array.from({ length: Math.ceil(n / per) }, (_, c) => (
           <li key={`head${c}`} aria-hidden="true" className={`squares days ${range}`} style={{ gridColumn: c * 3 + 2, gridRow: 1 }}>
-            {days.map((d) => <span key={dayKey(d)} className={dayKey(d) === today ? 'now' : undefined}>{'SMTWTFS'[d.getDay()]}</span>)}
+            {days.map((d) => <span key={dayKey(d)} className={dayKey(d) === today ? 'today' : undefined}>{'SMTWTFS'[d.getDay()]}</span>)}
           </li>
         ))}
         {data?.habits.map((h, i) => (

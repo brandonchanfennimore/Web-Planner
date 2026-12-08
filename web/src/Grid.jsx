@@ -51,9 +51,8 @@ const along = (r, axis) => (axis === 'x' ? { p: r.x, s: r.w, q: r.y, t: r.h } : 
 const back = (a, axis) => (axis === 'x' ? { x: a.p, w: a.s, y: a.q, h: a.t } : { y: a.p, h: a.s, x: a.q, w: a.t });
 const clashFree = (l) => { const v = Object.values(l); return v.every((a, i) => v.slice(i + 1).every((b) => !overlaps(a, b))); };
 
-// Layout l0 with id's edge moved d cells, like a split-screen divider. The divider is every module edge on that
-// line joined to id's through modules touching across it: all of them move together, whichever handle was grabbed.
-// Modules further out that the line runs into are pushed (shrunk). Nobody below 1 cell. null if impossible.
+// Layout l0 with id's edge moved d cells. Only id resizes: modules in its way are pushed (shrunk), the rest stay
+// put. Nobody below 1 cell. null if impossible.
 export function resizeEdge(l0, id, edge, d) {
   const axis = edge === 'l' || edge === 'r' ? 'x' : 'y';
   const max = (axis === 'x' ? COLS : Math.max(ROWS, ...Object.values(l0).map((r) => r.y + r.h - 1))) + 1; // exclusive end
@@ -62,15 +61,7 @@ export function resizeEdge(l0, id, edge, d) {
   const cross = (a, b) => a.q < b.q + b.t && b.q < a.q + a.t;
   const far = edge === 'r' || edge === 'b';
   const at = far ? endOf(R[id]) : R[id].p;
-  const before = new Set(far ? [id] : []), after = new Set(far ? [] : [id]); // ending / starting on the line
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const o in R) {
-      if (before.has(o) || after.has(o)) continue;
-      if (endOf(R[o]) === at && [...after].some((a) => cross(R[o], R[a]))) { before.add(o); grew = true; }
-      else if (R[o].p === at && [...before].some((a) => cross(R[o], R[a]))) { after.add(o); grew = true; }
-    }
-  }
+  const before = new Set(far ? [id] : []), after = new Set(far ? [] : [id]); // id ends / starts on the moving line
   const free = Object.keys(R).filter((o) => !before.has(o) && !after.has(o));
   const pushOut = free.filter((o) => R[o].p >= at && [...before].some((a) => cross(R[o], R[a])));
   const pushIn = free.filter((o) => endOf(R[o]) <= at && [...after].some((a) => cross(R[o], R[a])));
@@ -109,6 +100,43 @@ export function dropAt(l, id, x, y) {
   }
   return out;
 }
+
+// Damped spring (damping ratio 0.5: ~16% overshoot, settled by the end) sampled into a CSS linear() easing.
+// BOUNCE never goes past the end, it recoils off it, so a module that grows squashes back from its new edge
+// instead of swelling over its neighbour. Softer than SPRING: more damping (0.65) and the overshoot folded back
+// at half strength, so it gives one gentle ~3% dip instead of bouncing.
+const springAt = (t, z = 0.5, w = 4.6 / z, wd = w * Math.sqrt(1 - z * z)) => 1 - Math.exp(-z * w * t) * (Math.cos(wd * t) + (z * w / wd) * Math.sin(wd * t));
+const easing = (f) => `linear(${Array.from({ length: 41 }, (_, i) => (i === 40 ? 1 : f(i / 40).toFixed(3))).join(', ')})`;
+const SPRING = easing((t) => springAt(t));
+const BOUNCE = easing((t) => { const v = springAt(t, 0.65); return v > 1 ? 1 - (v - 1) / 2 : v; });
+// GLIDE, for moves and slides: a critically damped spring. It eases in softly and never overshoots or falls
+// short, so a sliding module never runs into, or leaves a gap beside, the one next to it.
+const GLIDE = easing((t) => 1 - (1 + 7.4 * t) * Math.exp(-7.4 * t));
+// ARRIVE, for a slide that runs into a neighbour: it speeds up and is still moving when it reaches its slot
+// (end slope 1.6), so stopping there reads as a hit. Never passes 1: the module never overlaps the neighbour.
+const ARRIVE = 'cubic-bezier(0.45, 0, 0.75, 0.6)';
+const HIT_MS = 360;
+// Side the move heads to (old minus new position: positive dx means it moved left), or null if it barely moved
+const heading = (dx, dy) => (Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'left' : dx < 0 ? 'right' : null) : (dy > 0 ? 'top' : 'bottom'));
+// A module sits right against rect r on that side: touching within the grid gap, and overlapping it lengthwise
+function bumps(r, side, others) {
+  const near = (gap) => gap >= -2 && gap < 32;
+  return others.some((o) => (side === 'left' || side === 'right'
+    ? o.top < r.bottom && r.top < o.bottom && near(side === 'left' ? r.left - o.right : o.left - r.right)
+    : o.left < r.right && r.left < o.right && near(side === 'top' ? r.top - o.bottom : o.top - r.bottom)));
+}
+// The hit, like the resize recoil: the module presses ~5% into the neighbour it ran into (its front edge stays
+// against it, the back catches up), then springs back out. Only ever smaller, so it never overlaps anything.
+function squash(el, side) {
+  const origin = { left: 'left center', right: 'right center', top: 'center top', bottom: 'center bottom' }[side];
+  const s = side === 'left' || side === 'right' ? '0.95 1' : '1 0.95';
+  // quick ease-out into the squash, slower ease-in-out back out of it
+  el.animate([{ scale: '1 1', transformOrigin: origin, easing: 'cubic-bezier(0.33, 1, 0.68, 1)' },
+    { scale: s, transformOrigin: origin, offset: 0.3, easing: 'cubic-bezier(0.37, 0, 0.63, 1)' },
+    { scale: '1 1', transformOrigin: origin }], { duration: 380, delay: HIT_MS });
+}
+// a is over 3% wider or taller than b: a real resize, not the 1.02 lift a dropped module lands from
+const grew = (a, b) => (a.width ?? a.w) > (b.width ?? b.w) * 1.03 || (a.height ?? a.h) > (b.height ?? b.h) * 1.03;
 
 // Free spot for rect r (same size) closest to where it is, inside the board
 function nearestFree(l, r) {
@@ -158,8 +186,9 @@ export default function Grid({ hidden, render, compact: split }) {
   const placed = (id) => (float?.ok && float.id !== id ? float.preview[id] : layout[id]);
   const posKey = shown.map((id) => { const r = placed(id); return `${id}:${r.x},${r.y},${r.w},${r.h}`; }).join('|') + `|${float?.id ?? ''}`;
 
-  // Modules that change place slide there (FLIP): from where they were drawn last time to where they are now.
-  // The dragged one is remembered where it floats, so on drop it glides from the pointer into its slot.
+  // Modules that change place or size spring there (FLIP): from where and how big they were drawn last time to
+  // now, overshooting a little and settling, like jelly. The dragged one is remembered where it floats (at its
+  // 1.02 lift), so on drop it springs from the pointer into its slot.
   // Runs only when a position changes; all writes, then one layout read, then writes (no thrash)
   const last = useRef({});
   useLayoutEffect(() => {
@@ -169,10 +198,16 @@ export default function Grid({ hidden, render, compact: split }) {
     const rects = els.map((el) => el.getBoundingClientRect());
     els.forEach((el, i) => {
       const id = el.dataset.id, r = rects[i], p = last.current[id];
-      if (p && !reduce && (p.x !== r.x || p.y !== r.y)) {
-        el.animate([{ transform: `translate(${p.x - r.x}px, ${p.y - r.y}px)` }, { transform: 'none' }], { duration: 200, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' });
+      if (p && !reduce && (p.x !== r.x || p.y !== r.y || p.w !== r.width || p.h !== r.height)) {
+        const resized = grew(r, p) || grew(p, r);
+        const side = !resized && heading(p.x - r.x, p.y - r.y);
+        const hit = side && bumps(r, side, rects.filter((_, j) => j !== i)); // a slide into a neighbour
+        el.animate([{ transformOrigin: '0 0', transform: `translate(${p.x - r.x}px, ${p.y - r.y}px) scale(${p.w / r.width}, ${p.h / r.height})` },
+          { transformOrigin: '0 0', transform: 'none' }],
+          hit ? { duration: HIT_MS, easing: ARRIVE } : { duration: 550, easing: grew(r, p) ? BOUNCE : resized ? SPRING : GLIDE });
+        if (hit) squash(el, side);
       }
-      last.current[id] = { x: r.x, y: r.y };
+      last.current[id] = { x: r.x, y: r.y, w: r.width, h: r.height };
     });
   }, [posKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // The full-screen module is out of the grid: it neither blocks nor gets pushed
@@ -230,7 +265,7 @@ export default function Grid({ hidden, render, compact: split }) {
       if (!mine(e)) return;
       // the slide-in starts from where it floats now, not from where the drag began
       const r = grid.current.querySelector(`[data-id="${id}"]`).getBoundingClientRect();
-      last.current[id] = { x: r.x, y: r.y };
+      last.current[id] = { x: r.x, y: r.y, w: r.width, h: r.height };
       commit(drag.current.next); say(id, drag.current.next); end();
     },
     onLostPointerCapture(e) { if (mine(e)) end(); },

@@ -102,7 +102,7 @@ header { display: flex; align-items: center; gap: 24px; padding: 16px 24px; }
 
 /* habits: rounded day squares under weekday letters, stronger accent = closer to the goal, × = missed */
 /* one shared grid (subgrid rows) so names line up and are only as wide as the longest one */
-.habit-list { display: grid; grid-template-columns: fit-content(220px) minmax(0, 1fr) auto; column-gap: 16px; row-gap: 12px; }
+.habit-list { display: grid; grid-template-columns: fit-content(220px) minmax(0, 1fr) auto; column-gap: 16px; row-gap: 6px; }
 .habit { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; padding: 0; line-height: 1.2; }
 .habit-list.multi { grid-template-columns: repeat(var(--cols), fit-content(180px) max-content max-content); }
 .habit-list.multi .habit { grid-column: span 3; }
@@ -134,7 +134,7 @@ header { display: flex; align-items: center; gap: 24px; padding: 16px 24px; }
 .habit-list :is(.week, .month) .sq { width: var(--sq); height: var(--sq); border-radius: calc(var(--sq) * .28); position: relative; }
 .squares.days { align-self: end; margin-bottom: -4px; }
 .squares.days span { width: var(--sq); text-align: center; font-size: var(--text-caption-2-medium); color: var(--color-text-tertiary); }
-.squares.days .now { color: var(--ink); font-weight: 700; }
+.squares.days .today { color: var(--ink); font-weight: 700; }
 /* missed day: a × drawn from two thin bars, muted so met days stay the focus */
 .sq.miss::before, .sq.miss::after { content: ""; position: absolute; inset: 50% 25%; height: 1.5px; margin-top: -0.75px; border-radius: 1px;
   background: color-mix(in oklab, var(--ink) 35%, transparent); rotate: 45deg; }
@@ -212,7 +212,7 @@ header { display: flex; align-items: center; gap: 24px; padding: 16px 24px; }
 
 /* touch: bigger targets; habit rows loosen so -1 / +1 are thumb-sized (mouse keeps the tight rows) */
 @media (pointer: coarse) {
-  .habit-list { row-gap: 16px; }
+  .habit-list { row-gap: 10px; }
   .stepper button { min-width: 44px; min-height: 44px; }
   .row-action, .row-menu, .module-head .actions button { min-width: 44px; min-height: 44px; }
   .grip { width: 44px; height: 44px; } /* thumb-sized */
