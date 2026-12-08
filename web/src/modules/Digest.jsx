@@ -48,7 +48,9 @@ export function Row({ item, i }) {
   const time = new Date(item.due).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   const isEvent = item.type === 'event';
   const Mark = ICON[item.type];
+  const [editing, setEditing] = useState(false);
   return (
+    <>
     <li className="item" style={{ '--i': i }}>
       {isEvent
         ? <Calendar className="mt-0.5 size-4 shrink-0 text-foreground-icon-tertiary" />
@@ -62,11 +64,45 @@ export function Row({ item, i }) {
           <MoreHorizontal aria-hidden className="size-4" />
         </DropdownTrigger>
         <DropdownPopover aria-label={`Actions for ${item.title}`} placement="bottom end" variant="compact" className="w-40">
+          <DropdownItem onSelect={() => setEditing(true)}>Edit</DropdownItem>
           {!isEvent && <DropdownItem onSelect={() => act(`/items/${enc(item.ref)}/abandon`)}>Abandon</DropdownItem>}
           <DropdownItem onSelect={() => confirm(`Delete "${item.title}"?`) && act(`/items/${enc(item.ref)}`, 'DELETE')}>Delete</DropdownItem>
         </DropdownPopover>
       </Dropdown>
     </li>
+    {editing && <li><EditItem item={item} onDone={() => setEditing(false)} /></li>}
+    </>
+  );
+}
+
+// Same fields as AddItem, filled in. Date/time go as M/D/YYYY and H:MM, the forms the bot's parseWhen reads.
+function EditItem({ item, onDone }) {
+  const d = new Date(item.due);
+  const isEvent = item.type === 'event';
+  const [busy, setBusy] = useState(false);
+  const [f, setF] = useState({
+    title: item.title, date: `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`,
+    time: `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`, course: item.course ?? '', location: item.location ?? '',
+  });
+  const set = (k) => (v) => setF((f) => ({ ...f, [k]: v }));
+  async function submit(e) {
+    e.preventDefault();
+    const { course, location, ...body } = f;
+    setBusy(true); // one save at a time
+    if (await act(`/items/${enc(item.ref)}`, 'PATCH', isEvent ? { ...body, location } : { ...body, course })) onDone();
+    else setBusy(false);
+  }
+  return (
+    <form className="form" onSubmit={submit}>
+      <Input size="small" isRequired label="Title" value={f.title} onChange={set('title')} />
+      <Input size="small" isRequired label="Date" placeholder="12/4" value={f.date} onChange={set('date')} />
+      <Input size="small" label="Time" placeholder="11:59pm" value={f.time} onChange={set('time')} />
+      {isEvent
+        ? <Input size="small" label="Location" placeholder="Optional" value={f.location} onChange={set('location')} />
+        : <Input size="small" label="Course" placeholder="Optional" value={f.course} onChange={set('course')} />}
+      <Button type="submit" size="small" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>
+      <Button type="button" size="small" variant="secondary" onClick={onDone}>Cancel</Button>
+    </form>
   );
 }
 

@@ -5,7 +5,7 @@
 import { createServer } from 'node:http';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { db } from './db.js';
-import { abandonItem, addEvent, addTask, calendarRows, deleteItem, finishItem } from './add.js';
+import { abandonItem, addEvent, addTask, calendarRows, deleteItem, editItem, finishItem } from './add.js';
 import { addHabit, habitsData, logHabit } from './habits.js';
 import { addSpend, deleteSpend, editSpend, spendingData, SPEND_TYPES, undoSpend } from './spending.js';
 import { logSleep, sleepData } from './sleep.js';
@@ -171,6 +171,11 @@ const routes = [
   ['POST', /^\/api\/items\/(?<ref>[^/]+)\/done$/, ({ params }) => write(() => finishItem(params.ref))],
   ['POST', /^\/api\/items\/(?<ref>[^/]+)\/abandon$/, ({ params }) => write(() => abandonItem(params.ref))],
   ['DELETE', /^\/api\/items\/(?<ref>[^/]+)$/, ({ params }) => write(() => deleteItem(params.ref))],
+  // edit: only the fields sent change (blank = keep)
+  ['PATCH', /^\/api\/items\/(?<ref>[^/]+)$/, ({ params, body }) => write(() => editItem(params.ref, {
+    title: text(body, 'title'), date: text(body, 'date', { max: 20 }), time: text(body, 'time', { max: 20 }),
+    course: text(body, 'course', { max: 50 }), location: text(body, 'location'),
+  }))],
 
   // habits
   ['POST', /^\/api\/habits$/, ({ body }) =>

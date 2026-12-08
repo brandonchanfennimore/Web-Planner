@@ -43,11 +43,19 @@ export async function notify(text, source, ping = false) {
 // alerts.source for something answered in a scope: #usg / #coursework feed, or #everything
 export const sourceOf = (scope) => ({ whatsapp: 'whatsapp', school: 'brightspace' })[scope] ?? 'everything';
 
+// #coursework alerts that may mention a new date: the Discord bot scans them and offers Add all / Pick / Skip.
+// Set by startDiscordBot (it owns the buttons); unset in short scripts, so nothing is offered there.
+const OFFER_KINDS = new Set(['announcement', 'class-chats', 'mention', 'reply', 'keyword']);
+let offer;
+export const setOffer = (fn) => { offer = fn; };
+
 // Save to the database first (so nothing is lost if Discord is down), then post.
 export async function alert(source, kind, text, ping = false) {
   const { db } = await import('./db.js');
   db.prepare('INSERT INTO alerts (source, kind, text) VALUES (?, ?, ?)').run(source, kind, text);
   await notify(text, source, ping);
+  // not awaited: a slow or failed scan never holds up or breaks the alert itself
+  if (offer && source === 'brightspace' && OFFER_KINDS.has(kind)) offer(text, kind).catch((err) => console.error('Date scan failed:', err.message));
 }
 
 // Test: npm run test:discord

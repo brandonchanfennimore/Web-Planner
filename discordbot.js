@@ -24,9 +24,9 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'no
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { summarizeSince, wa, connectWhatsApp, groups, groupsCommand, pauseWhatsApp } from './whatsapp.js';
-import { chunk, notify, sourceOf } from './notify.js';
+import { chunk, notify, setOffer, sourceOf } from './notify.js';
 import { ask } from './ask.js';
-import { addCourse, addEvent, addFound, addResource, addTask, courseText, coursesListText, editCourse, removeCourse, refreshResource, abandonItem, deleteItem, editItem, findCourses, findItems, finishItem, listEvents, listTasks, scanResource } from './add.js';
+import { addCourse, addEvent, addFound, addResource, addTask, courseText, coursesListText, editCourse, removeCourse, refreshResource, abandonItem, deleteItem, editItem, findCourses, findItems, finishItem, listEvents, listTasks, mentionsDue, scanResource, scanText } from './add.js';
 import { db } from './db.js';
 import { calendarText, fmt, setSetting, setting, tag } from './brightspace.js';
 import { addHabit, deleteHabit, editHabit, habitNames, habitsList, logHabit, viewHabit } from './habits.js';
@@ -226,6 +226,17 @@ export async function recheckResources() {
   return `${rows.length} links checked, ${changed} changed`;
 }
 
+// A #coursework alert (announcement, class-chat alert or digest) mentioned a date: offer to add what's new.
+const OFFER_FROM = { announcement: 'announcement', 'class-chats': 'class chat digest', mention: 'class chat', reply: 'class chat', keyword: 'class chat' };
+async function offerFromAlert(text, kind) {
+  const ch = process.env.DISCORD_CHANNEL_SCHOOL;
+  if (!bot?.isReady() || !ch || !mentionsDue(text)) return;
+  const items = await scanText(OFFER_FROM[kind], text);
+  if (!items.length) return;
+  const channel = await bot.channels.fetch(ch);
+  await postScan((p) => channel.send(p), items);
+}
+
 async function onScanButton(i) {
   const [, action, key, menu] = i.customId.split(':');
   const p = pending.get(key);
@@ -401,6 +412,7 @@ export function startDiscordBot() {
 
   const client = new Client({ intents: [GatewayIntentBits.Guilds] }); // no message-reading permission needed
   bot = client;
+  setOffer(offerFromAlert);
   let ownerId;
 
   client.once(Events.ClientReady, async () => {

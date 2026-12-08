@@ -202,14 +202,22 @@ export const isDuplicate = (item, rows) => rows.some((r) => sameCourse(item.cour
 export async function scanResource(id) {
   const r = db.prepare('SELECT * FROM resources WHERE id = ?').get(id);
   if (!r) throw new Error('Resource not found.');
+  return scanText(r.title, `# ${r.title} (${r.source})\n${r.text}`);
+}
+
+// Words that hint a text has something dated worth adding. Cheap gate before a Claude call on every alert.
+export const mentionsDue = (text) => /\b(exams?|midterms?|finals?|quiz(zes)?|tests?|due|deadlines?|projects?|homework|hw|labs?|assignments?|essays?|papers?|presentations?)\b/i.test(text);
+
+// Same as scanResource, for any text (announcement, chat alert, digest). source ends up in the task's notes.
+export async function scanText(source, text) {
   const res = await new Anthropic().messages.create({
     model: 'claude-sonnet-5-5',
     max_tokens: 8000,
-    system: `Today is ${new Date().toDateString()}. List every graded item with a due date or exam date in this document:` +
+    system: `Today is ${new Date().toDateString()}. List every graded item with a due date or exam date in this text:` +
       ` assignments, homework, labs, quizzes, exams, projects. Use the date it's due or held, not the date it's assigned.` +
-      ` Skip lectures, readings and holidays unless something is due. If the year isn't written, infer it from the document's term.` +
+      ` Skip lectures, readings and holidays unless something is due. If the year isn't written, infer it from the term or today's date.` +
       ` Never invent items or dates.\n\n` + coursesPrompt(),
-    messages: [{ role: 'user', content: `# ${r.title} (${r.source})\n${r.text}` }],
+    messages: [{ role: 'user', content: text }],
     output_config: { format: { type: 'json_schema', schema: TASKS_SCHEMA } },
   });
   if (res.stop_reason !== 'end_turn') throw new Error(`Claude stopped early: ${res.stop_reason}`);
@@ -221,7 +229,7 @@ export async function scanResource(id) {
   for (const it of items) {
     try { it.due = parseWhen(it.date, it.time ?? undefined).toISOString(); } catch { continue; } // unreadable date: drop
     if (new Date(it.due) < today || isDuplicate(it, existing) || isDuplicate(it, found)) continue;
-    found.push({ ...it, source: r.title });
+    found.push({ ...it, source });
   }
   return found.sort((a, b) => a.due.localeCompare(b.due));
 }
@@ -391,6 +399,7 @@ if (import.meta.main) {
   assert.ok(cal.every((r, i) => !i || cal[i - 1].due <= r.due));
   // duplicate check: Brightspace '23500' vs schedule '235', same local day
   const due = new Date(2026, 11, 10, 23, 59).toISOString();
+  assert.ok(mentionsDue('Exam 2 is on Thursday') && mentionsDue('HW due friday') && !mentionsDue('see you at lunch') && !mentionsDue('latest results'));
   assert.ok(isDuplicate({ title: 'Project 3', course: 'CSCI 235', due }, [{ title: 'Project 3: Linked Lists', course: 'CSCI 23500', due }]));
   assert.ok(!isDuplicate({ title: 'Quiz 3', course: 'CSCI 235', due }, [{ title: 'Project 3', course: 'CSCI 23500', due }]));
   assert.ok(!isDuplicate({ title: 'Project 3', course: 'MATH 160', due }, [{ title: 'Project 3', course: 'CSCI 23500', due }]));
