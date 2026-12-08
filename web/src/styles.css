@@ -1,9 +1,11 @@
+@font-face { font-family: 'Paper Mono'; src: url('./fonts/PaperMono.woff2') format('woff2'); font-weight: 100 800; font-display: swap; } /* SIL OFL, fonts/PaperMono-OFL.txt */
 /* Layout and the custom pieces BoardUI has no component for (free grid, habit squares, sleep chart, split view).
    Colors and type ride BoardUI's semantic tokens (styles/theme.css, flipped by .dark on <html>), so dark mode
    and the accent (Settings.jsx) follow automatically. In @layer components: Tailwind utilities still win. */
 @layer components {
 :root {
-  --font-sans: "Allo", ui-sans-serif, system-ui, sans-serif; /* Allo replaces BoardUI's Inter */
+  --font-sans: "Paper Mono", ui-monospace, monospace; /* Paper Mono everywhere, replaces BoardUI's Inter */
+  --font-mono: "Paper Mono", ui-monospace, monospace;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1); /* BoardUI's ease-out for movement */
   --accent: var(--color-accent-500);
   --ink: var(--color-text-primary);
@@ -69,10 +71,9 @@ header { display: flex; align-items: center; gap: 24px; padding: 16px 24px; }
 /* module card: BoardUI card recipe (rounded-3xl, button border, primary surface) */
 .module { position: relative; flex: 1; min-width: 0; min-height: 0; border: 1px solid var(--line); border-radius: 24px; background: var(--surface); box-shadow: var(--shadow-card);
   display: flex; flex-direction: column; overflow: hidden; }
-.module-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; padding: 16px 16px 8px; } /* even 16px; title lines up with the body */
+.module-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 16px 16px 8px; } /* even 16px; title lines up with the body */
 /* title keeps its width; in a narrow module the actions wrap to a second line instead of squeezing it */
-@font-face { font-family: 'Paper Mono'; src: url('./fonts/PaperMono-SemiBold.woff2') format('woff2'); font-weight: 600; font-display: swap; } /* SIL OFL, fonts/PaperMono-OFL.txt */
-.module-head h2 { flex: 1 0 auto; white-space: nowrap; font-family: 'Paper Mono', var(--font-mono); font-weight: 600; font-size: 36px; line-height: 36px; } /* same 36px height as the full-screen/add buttons */
+.module-head h2 { flex: 1 0 auto; white-space: nowrap; font-weight: 600; font-size: 36px; line-height: 36px; } /* 36px = the size-9 full-screen/add buttons */
 .module-head .controls { flex-basis: 100%; display: flex; } /* own row under the title, left-aligned */
 .module-head .actions { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; } /* narrow module: buttons wrap, never clip */
 .module-body { padding: 4px 16px 16px; overflow: auto; flex: 1; min-height: 0; }

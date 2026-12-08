@@ -12,7 +12,7 @@ export default function Module({ title, actions, controls, full, onFull, onMin, 
   return (
     <section className={cx('module', className, full && 'full')} aria-label={title}>
       <div className="module-head">
-        <h2 className="text-title-3-semibold text-text-primary">{title}</h2>
+        <h2 className="text-text-primary">{title}</h2>
         <div className="actions">
           {actions}
           {full
