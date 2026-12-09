@@ -49,6 +49,17 @@ function Dashboard() {
   const setAsk = (channel, value) => setAsks((a) => ({ ...a, [channel]: value }));
 
   async function runAsk(input) {
+    if (/^\/credits\s*$/i.test(input.trim())) {
+      setAsk('everything', { question: '/credits', status: 'running' });
+      try {
+        const { text } = await api('/credits');
+        setAsk('everything', { question: '/credits', answer: text });
+      } catch (err) {
+        setAsk('everything', null);
+        toast(err.message === 'offline' ? 'PC offline. Try again when it is on.' : `Credits failed: ${err.message}`, true);
+      }
+      return;
+    }
     const { channel, question } = parseAsk(input);
     if (!question) return toast('Type a question.', true);
     setAsk(channel, { question, status: 'running' });
@@ -71,7 +82,7 @@ function Dashboard() {
   }
 
   return (
-    <div className="page">
+    <div className={asks.everything ? 'page dimmed' : 'page'}>
       <header>
         <div className="now"><Clock /><Weather /></div>
         <AskBar onAsk={runAsk} answer={asks.everything} onClose={() => setAsk('everything', null)} />

@@ -23,7 +23,8 @@ export function renderMarkdown(text = '') {
     .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
     .replace(/\*([^*\n]+)\*/g, '<i>$1</i>')
     .split('\n')
-    .map((line) => (/^(•|-) /.test(line) ? `<span class="bullet">• ${line.slice(2)}</span>` : line))
+    .map((line) => (/^(•|-) /.test(line) ? `<span class="bullet">• ${line.slice(2)}</span>`
+      : line.startsWith('-# ') ? `<small class="sub">${line.slice(3)}</small>` : line)) // -# = Discord subtext
     .join('<br>');
   return withIcons(html).replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`); // code keeps its emojis
 }

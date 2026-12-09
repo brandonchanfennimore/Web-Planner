@@ -11,6 +11,7 @@ import { addSpend, deleteSpend, editSpend, spendingData, SPEND_TYPES, undoSpend 
 import { logSleep, sleepData } from './sleep.js';
 import { wa } from './whatsapp.js';
 import { ask } from './ask.js';
+import { creditsText } from './credits.js';
 import { alert, sourceOf } from './notify.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -196,6 +197,7 @@ const routes = [
     return write(() => logSleep({ hours: body.hours, date: text(body, 'date', { max: 20 }) }));
   }],
 
+  ['GET', /^\/api\/credits$/, async () => ({ text: await creditsText() })],
   ['POST', /^\/api\/ask$/, ({ body }) => startAsk(body)],
   ['GET', /^\/api\/ask\/(?<job>[^/]+)$/, ({ params }) => {
     const job = jobs.get(params.job);
@@ -284,6 +286,7 @@ if (import.meta.main) {
   assert.equal(checkToken(makeToken(Date.now() - 31 * 864e5)), false);
   assert.equal(checkToken('123.abc'), false);
   assert.equal((await (await call('/api/status', { headers: auth })).json()).whatsapp, 'off');
+  assert.equal(typeof (await (await call('/api/credits', { headers: auth })).json()).text, 'string');
   assert.ok(Array.isArray((await (await call('/api/calendar', { headers: auth })).json()).items));
   assert.ok(Array.isArray((await (await call('/api/habits?range=week', { headers: auth })).json()).habits));
   assert.equal(typeof (await (await call('/api/spending?range=year', { headers: auth })).json()).total, 'number');

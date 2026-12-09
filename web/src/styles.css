@@ -36,6 +36,10 @@ header { display: flex; align-items: center; gap: 24px; padding: 16px 24px; }
   box-shadow: var(--shadow-dropdown); padding: 16px 20px; max-height: 60dvh; overflow: auto; color: var(--ink);
   transform-origin: top center; transition: opacity 150ms ease-out, transform 150ms ease-out, filter 150ms ease-out; }
 @starting-style { .panel { opacity: 0; transform: scale(0.95); filter: blur(2px); } }
+.md .sub { font-size: var(--text-caption-1-medium); color: var(--muted); }
+/* answer open: blur everything behind it */
+.page > .board, .page > .split, header > :not(.askbar) { transition: filter 150ms ease-out; }
+.dimmed > .board, .dimmed > .split, .dimmed header > :not(.askbar) { filter: blur(6px); }
 .question { text-wrap: balance; font-size: var(--text-body-medium); font-weight: 600; color: var(--ink); margin: 0 0 8px; }
 
 /* markdown from the feeds (preflight strips element styles) */
