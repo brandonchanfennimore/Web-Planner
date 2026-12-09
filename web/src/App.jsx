@@ -49,7 +49,13 @@ function Dashboard() {
   const setAsk = (channel, value) => setAsks((a) => ({ ...a, [channel]: value }));
 
   async function runAsk(input) {
-    if (/^\/credits\s*$/i.test(input.trim())) {
+    // Only /ask and /credits exist; anything else stays in the pop-up and is never sent
+    const cmd = input.trim().match(/^\/(\S+)/)?.[1].toLowerCase();
+    if (cmd && cmd !== 'ask' && cmd !== 'credits') {
+      setAsk('everything', { question: input.trim(), answer: `Unknown command \`/${cmd}\`. Try \`/ask\` or \`/credits\`.` });
+      return;
+    }
+    if (cmd === 'credits') {
       setAsk('everything', { question: '/credits', status: 'running' });
       try {
         const { text } = await api('/credits');
