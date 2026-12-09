@@ -15,6 +15,7 @@
 // /spend add|list|edit|delete|undo, /spending view -> money log with the same heatmaps
 // /exams, /assignments, /quizzes, /projects, /task, /event list|add|edit|delete -> one kind of item
 // /groups add|delete|list -> which WhatsApp chats are watched, and for #usg or #coursework
+// /credits         -> about how much Anthropic API credit is left
 // /help             -> lists all of these
 // Only the app owner (you) may use them.
 import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, Client, StringSelectMenuBuilder, Events, GatewayIntentBits, MessageFlags, SlashCommandBuilder } from 'discord.js';
@@ -29,6 +30,7 @@ import { ask } from './ask.js';
 import { addCourse, addEvent, addFound, addResource, addTask, courseText, coursesListText, editCourse, removeCourse, refreshResource, abandonItem, deleteItem, editItem, findCourses, findItems, finishItem, listEvents, listTasks, mentionsDue, scanResource, scanText } from './add.js';
 import { db } from './db.js';
 import { calendarText, fmt, setSetting, setting, tag } from './brightspace.js';
+import { creditsText } from './credits.js';
 import { addHabit, deleteHabit, editHabit, habitNames, habitsList, logHabit, viewHabit } from './habits.js';
 import { logSleep } from './sleep.js';
 import { addSpend, deleteSpend, editSpend, listSpending, spendChoices, SPEND_TYPES, spendingView, undoSpend } from './spending.js';
@@ -100,6 +102,7 @@ const COMMANDS = [
     .addStringOption((o) => o.setName('area').setDescription('Which commands live here').setRequired(true)
       .addChoices({ name: 'spending (/spend, /spending)', value: 'spending' }, { name: 'habits (/habit)', value: 'habits' }))
     .addBooleanOption((o) => o.setName('clear').setDescription('Remove the limit instead (run it anywhere)')),
+  new SlashCommandBuilder().setName('credits').setDescription('About how much Anthropic API credit is left'),
   new SlashCommandBuilder().setName('help').setDescription('List all commands'),
   new SlashCommandBuilder().setName('scan').setDescription('Find assignments/exams in a saved resource and add the ones you pick')
     .addStringOption((o) => o.setName('resource').setDescription('Start typing its name').setRequired(true).setAutocomplete(true)),
@@ -548,6 +551,7 @@ export function startDiscordBot() {
           : sub === 'edit' ? editCourse(opt.course, opt) : removeCourse(opt.course);
         return await i.editReply({ content: reply, allowedMentions: { parse: [] } });
       }
+      if (i.commandName === 'credits') return await i.editReply(await creditsText());
       if (i.commandName === 'help') {
         const [first, ...rest] = chunk(helpText());
         await i.editReply(first);

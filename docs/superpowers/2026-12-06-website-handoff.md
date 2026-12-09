@@ -159,3 +159,33 @@ Built on the Mac. **Not committed yet.** Commit and push from the Mac, then `git
 ### Prompt to continue on the PC
 
 > Read docs/superpowers/2026-12-06-website-handoff.md, section "Update 2026-12-08". I pulled the code. Help me finish "To do on the PC" and the checks under it.
+
+## Update 2026-12-08 (evening): `/credits` command
+
+### What changed
+
+- New file `credits.js`. The new `/credits` Discord command shows about how much Anthropic API credit is left.
+  - Anthropic has no API for the remaining balance. The command takes the balance you enter in `.env` (`API_CREDIT`, as of `API_CREDIT_SINCE`) and subtracts the spend since then.
+  - It gets the spend from the Admin API cost report (`GET /v1/organizations/cost_report`). That endpoint returns `amount` in cents, so the code divides by 100.
+  - It is an estimate. The exact balance is at console.anthropic.com → Settings → Billing.
+  - Spend is counted in whole UTC days. Spend earlier on the `API_CREDIT_SINCE` day is included, so the estimate can read a little low.
+- `discordbot.js`: registers `/credits`. `/help` lists it automatically.
+- `.env.example`: added `ANTHROPIC_ADMIN_KEY=`, `API_CREDIT=` and `API_CREDIT_SINCE=`.
+- `node credits.js` passes its self-check. The command has not been run against the real API yet, because there was no admin key.
+
+### To do on the PC
+
+1. Create an admin key: console.anthropic.com → Settings → Admin keys. It starts with `sk-ant-admin`, and only an org admin can create one. Treat it like a password: it can manage the whole organization.
+2. Add these three lines to the PC's `.env`. Use the current balance from the Billing page and today's date:
+   ```
+   ANTHROPIC_ADMIN_KEY=sk-ant-admin...
+   API_CREDIT=25.00
+   API_CREDIT_SINCE=2026-12-08
+   ```
+3. Run `node --env-file=.env credits.js`. It should print `ok` and then the credit estimate.
+4. Run `/restart` in Discord, then `/credits`.
+5. After every top-up, update `API_CREDIT` and `API_CREDIT_SINCE`.
+
+### Prompt to continue on the PC
+
+> Read docs/superpowers/2026-12-06-website-handoff.md, sections "Update 2026-12-08" and "Update 2026-12-08 (evening): `/credits` command". I pulled the code. Help me finish both "To do on the PC" lists and the checks.
