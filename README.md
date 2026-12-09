@@ -1,15 +1,15 @@
-# Dashboard
+# Web-Planner
 
 A personal assistant for school and club life. It is one Node.js program that:
 
 - watches **Brightspace** (assignments, exams, quizzes, announcements) and **WhatsApp** group chats,
 - posts alerts, digests and summaries to **Discord**, and answers questions there with Claude,
 - tracks **habits, spending and sleep**,
-- serves a private **website dashboard** that shows all of it in one place.
+- serves a private **website** that shows all of it in one place.
 
 Everything is stored in one SQLite file (`data.db`) on the PC that runs the bot.
 
-![Dashboard, dark theme](docs/screenshots/dashboard-dark.png)
+![Web-Planner, dark theme](docs/screenshots/web-planner-dark.png)
 
 > Screenshots use made-up demo data.
 
@@ -24,8 +24,8 @@ The website is a grid of modules. Drag a module by its grip to move it, and drag
 | **Spending** | Total for the day, week, month or year, split into need and want, plus a heatmap and totals per category. Log a purchase with **+**. |
 | **Sleep** | Hours slept per night, as a line chart for the week, month or year. Log last night at the bottom. |
 | **Habits** | One row per habit, with rounded day squares, weekday headers, a streak count and a **−1 / count / +1** stepper for today. |
-| **USG chat** | The bot's WhatsApp digests, mentions and briefs for USG chats. |
-| **Coursework** | Brightspace changes, announcements and class-chat digests. |
+| **Team chat** | The bot's digests, mentions and briefs for your team or project WhatsApp groups. |
+| **School chat** | Brightspace changes, announcements and digests of your class WhatsApp groups. |
 
 ![Calendar full screen, light theme](docs/screenshots/calendar-full.png)
 
@@ -34,13 +34,13 @@ The website is a grid of modules. Drag a module by its grip to move it, and drag
 The bar at the top asks the bot questions:
 
 - `when is the meeting?` or `/ask when is the meeting?` asks across everything.
-- `/ask #usg ...` or `/ask #coursework ...` asks about one channel. The answer appears in that channel's module.
+- Start with a channel tag to ask only the team chats or only the school chats. The answer appears in that channel's module.
 - `/credits` shows about how much Anthropic API credit is left.
 - Any other `/command` shows "Unknown command" and sends nothing.
 
-While an answer is open, the rest of the dashboard blurs until you close it.
+While an answer is open, the rest of the page blurs until you close it.
 
-![/credits answer with the dashboard blurred](docs/screenshots/credits-popup.png)
+![/credits answer with the page blurred](docs/screenshots/credits-popup.png)
 
 ### Other details
 
@@ -49,9 +49,9 @@ While an answer is open, the rest of the dashboard blurs until you close it.
 - **Status:** a pill appears if WhatsApp is not connected, and "PC offline" appears if the bot can't be reached.
 - **Phone:** the grid becomes one column and the controls get bigger for touch.
 
-<img src="docs/screenshots/phone.png" alt="Dashboard on a phone" width="300">
+<img src="docs/screenshots/phone.png" alt="Web-Planner on a phone" width="300">
 
-![Dashboard, light theme](docs/screenshots/dashboard-light.png)
+![Web-Planner, light theme](docs/screenshots/web-planner-light.png)
 
 ## The Discord bot
 
@@ -59,7 +59,7 @@ Run `/help` in Discord for the full list. The main commands are:
 
 | Area | Commands |
 |---|---|
-| Coursework | `/calendar` (day, week or month), `/course`, `/courses`, `/exams`, `/assignments`, `/quizzes`, `/projects`, `/task`, `/event`, `/finished`, `/abandon` |
+| School | `/calendar` (day, week or month), `/course`, `/courses`, `/exams`, `/assignments`, `/quizzes`, `/projects`, `/task`, `/event`, `/finished`, `/abandon` |
 | Questions | `/ask`, `/resource` (links and files the bot reads for `/ask`), `/scan` (find due dates in a saved resource) |
 | WhatsApp | `/connect` (QR code), `/summary`, `/groups` (which chats are watched), `/stop`, `/start` |
 | Tracking | `/spend`, `/spending`, `/habit`, `/channel` (pin `/spend` or `/habit` to one channel) |
@@ -67,10 +67,10 @@ Run `/help` in Discord for the full list. The main commands are:
 
 ### What runs by itself
 
-- **Brightspace calendar:** checked every few hours. New and changed items are posted to #coursework.
-- **Brightspace announcements:** checked every hour from each course's RSS feed. New posts go to #coursework with a ping.
+- **Brightspace calendar:** checked every few hours. New and changed items are posted to the school channel.
+- **Brightspace announcements:** checked every hour from each course's RSS feed. New posts go to the school channel with a ping.
 - **WhatsApp:** messages from watched groups are saved. Mentions, replies and keywords alert right away. Digests are posted at fixed times.
-- **8 AM:** three digests. #usg gets USG chats and tasks, #coursework gets class chats and coursework, and #everything gets all tasks and events.
+- **8 AM:** three digests. The team channel gets team chats and tasks, the school channel gets class chats and coursework, and the main channel gets all tasks and events.
 
 ## How it fits together
 
@@ -102,7 +102,7 @@ browser ──> Vercel (web/, React) ──/api──> Tailscale Funnel
 | `web.js` | Website API. |
 | `db.js` | SQLite schema (`data.db`). |
 | `notify.js` | Posting to Discord. |
-| `usgsheet.js` | Reads the USG spreadsheet into tasks. |
+| `usgsheet.js` | Reads a team spreadsheet into tasks. |
 | `web/` | The website (React, Vite, BoardUI components). Setup: [`web/README.md`](web/README.md). |
 | `docs/` | Design spec, plans, handoff notes and screenshots. |
 
