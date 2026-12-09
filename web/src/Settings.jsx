@@ -41,7 +41,7 @@ export default function Settings() {
           <div className="flex flex-col gap-2">
             <p className="text-caption-1-medium text-text-secondary">Theme</p>
             <SegmentedControl aria-label="Theme" selectedKeys={[theme]} onSelectionChange={(k) => set('theme', [...k][0], setTheme)}>
-              {THEMES.map((t) => <SegmentedControlItem key={t} id={t} className="capitalize">{t}</SegmentedControlItem>)}
+              {THEMES.map((t) => <SegmentedControlItem key={t} id={t} className="flex-1 capitalize">{t}</SegmentedControlItem>)}
             </SegmentedControl>
           </div>
           <div className="flex flex-col gap-2">
