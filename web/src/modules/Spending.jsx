@@ -24,7 +24,8 @@ export default function Spending(props) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState(null);
   const { data, offline } = useData(`/spending?range=${range}`);
-  const shown = props.full ? data?.purchases : data?.purchases.slice(0, 5);
+  const all = props.full || range !== 'year'; // day/week/month list every purchase; year only the latest 5 unless full screen
+  const shown = all ? data?.purchases : data?.purchases.slice(0, 5);
   const biggest = Math.max(0, ...Object.values(data?.perDay ?? {}));
 
   return (
@@ -44,7 +45,7 @@ export default function Spending(props) {
           ))}
         </p>
         <div className="row-between">
-          <h3 className="text-caption-1-semibold text-text-tertiary">{props.full ? 'All purchases' : 'Recent'}</h3>
+          <h3 className="text-caption-1-semibold text-text-tertiary">{all ? `All purchases (${shown.length})` : 'Recent'}</h3>
           <Button variant="secondary" size="xs" leadingIcon={Undo} onClick={() => act('/spending/undo')}>Undo last</Button>
         </div>
         {shown.length === 0 && <p className="text-body-regular text-text-secondary">Nothing logged.</p>}

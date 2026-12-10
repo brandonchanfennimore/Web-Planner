@@ -1,4 +1,4 @@
-I'm Brandon, a member of USG (student government). I'm on the External Affairs Committee.
+I'm Brandon F (Brandon Fennimore; chats may write "Brandon F" or "Brandon"), a member of USG (student government). I'm on the External Affairs Committee.
 
 Most messages in these chats are aimed at other specific people and don't concern me.
 
