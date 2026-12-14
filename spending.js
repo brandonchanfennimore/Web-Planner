@@ -25,7 +25,8 @@ const $ = (cents) => `$${(cents / 100).toFixed(2)}`;
 
 export const dayOf = (date) => {
   const when = date ? parseWhen(date, '12pm') : new Date();
-  if (when > new Date()) when.setFullYear(when.getFullYear() - 1); // '11/28' = the past one
+  // '11/28' = the past one. Compare days, not times: today at noon is still today before noon.
+  if (dayKey(when) > dayKey(new Date())) when.setFullYear(when.getFullYear() - 1);
   return dayKey(when);
 };
 const line = (r) => `${r.day.slice(5).replace('-', '/')} ${SPEND_TYPES[r.type] ?? '📦'} ${r.item} ${$(r.cents)} · ${r.need ? 'need' : 'want'}`;
@@ -121,6 +122,8 @@ export function spendingData(range = 'month', now = new Date()) {
 if (import.meta.main) {
   const assert = (await import('node:assert')).strict;
   const tag = `__test_${Date.now()}`;
+  const now = new Date();
+  assert.equal(dayOf(`${now.getMonth() + 1}/${now.getDate()}`), dayKey(now)); // today stays today, any time of day
   try {
     assert.match(addSpend({ item: tag, price: 0.1 + 0.2, type: 'grocery', need: 'need' }), /\$0\.30/); // cents, no float drift
     addSpend({ item: tag, price: 12.5, type: 'tech', need: 'want' });
